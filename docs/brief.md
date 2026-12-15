@@ -15,10 +15,9 @@ pixels.
 ## Output: the session bundle
 ```
 session-<id>/
-  video.mp4          screen recording
-  audio.flac         mic narration
+  video.mp4          screen recording, mic narration as an AAC track
   ledger.jsonl       one event per line, the source of truth
-  transcript.json    word-level timestamps
+  transcript.json    sentence-level timestamps
   overlay.ass        subtitle track GENERATED FROM the ledger (keys, clicks, drags)
   manifest.json      clock anchor, display geometry, scale factor, app/versions
 ```
@@ -47,7 +46,7 @@ for all offsets. Never read wall-clock per event.
    - Web adapter: a small injectable script (evaluate rrweb first) that emits DOM-level
      events with element selector, role, and accessible name, stamped with the same clock
      so they merge by timestamp.
-3. Post-processing: Whisper transcription with word timestamps, ledger merge, overlay
+3. Post-processing: Whisper transcription with sentence timestamps, ledger merge, overlay
    generation. The overlay is always derived from the ledger, never captured separately,
    so the two cannot disagree.
 4. Agent-facing reader: a CLI (and later an MCP server) answering "what happened between
@@ -65,7 +64,7 @@ recommendation and stop for Cameron's sign-off.
 ## Later milestones, each with a demoable result
 - **M1** Core capture produces a valid bundle from a 2-minute session; overlay renders in
   mpv/VLC and lines up with visible clicks within one frame.
-- **M2** Transcript merged into the ledger; narration aligns to within ~200 ms.
+- **M2** Transcript merged into the ledger; narration aligns to sentence level, within ~200 ms.
 - **M3** Web adapter: on a test page, every click has a meaningful `target`. The test page
   can be docket, which has rrweb behind a user-enabled feature flag.
 - **M4** Native adapter: same test against a stock macOS app. May run before M3, since
