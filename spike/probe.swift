@@ -54,6 +54,8 @@ case "audio":
     if firstHost == 0 { firstHost = t.hostTime }
     lastHost = t.hostTime; lastCount = Int64(b.frameLength); frames += Int64(b.frameLength)
   }
+  NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: eng, queue: nil) { _ in
+    FileHandle.standardError.write("config change at frames=\(frames) running=\(eng.isRunning)\n".data(using: .utf8)!) }
   let t0 = machNs(); try! eng.start()
   CFRunLoopRunInMode(.defaultMode, n, false)
   let t1 = machNs(); eng.stop()

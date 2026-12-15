@@ -39,10 +39,14 @@ Settled: Cameron, root sidechat.
 ## 2026-12-15: Sentence-level timestamps are enough
 Why: word-level sync is not needed, so openadapt-capture's sentence segments no longer conflict;
 M2's target is sentence alignment.
-Settled: Cameron, root sidechat (TEL-2 #27486).
+Rejected: word-level timestamps.
+Settled: Cameron, root sidechat.
+Recorded: TEL-2 #27486.
 
 ## 2026-12-15: No FLAC; audio may be compressed after transcription
 Why: root suggested the mic as an AAC track inside `video.mp4` (one container clock, one file
 fewer), with any PCM needed for transcription kept only until it has run. The M0 memo says whether
 that holds for each candidate.
-Settled: Cameron, root sidechat (TEL-2 #27486).
+Rejected: `audio.flac` as a separate file.
+Settled: Cameron, root sidechat.
+Recorded: TEL-2 #27486.

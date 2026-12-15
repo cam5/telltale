@@ -1,18 +1,20 @@
 # M0 decision memo: build or adopt the core recorder
 
-Status: DRAFT. Phase 1 (source, licence, reader-language measurements) is done. Phase 2
-numbers (timestamp precision, 10-minute drift, network check, SCK frame timing) need
-permissions from Cameron and are marked **PENDING**. Task: TEL-2.
+Status: ready for review. Phase 1 (source, licence, reader language) and Phase 2 (timestamp
+precision, 10-minute drift, video timing, network check) are done. Task: TEL-2.
 Machine for all numbers: MacBook Pro 13" M1 2020, 8 GB, macOS 26.5.2, Swift 6.3.3 (CLT).
 No real recordings are used anywhere: synthetic input, tone or silence only.
 
-## Recommendation (provisional, to be confirmed by the Phase 2 numbers)
+## Recommendation
 
 Build a thin Swift recorder (ScreenCaptureKit + CGEventTap + AVFoundation). Do not adopt
 openadapt-capture as the core. Reasons, each from source:
 
 - It stamps events inside a Python callback, not with the kernel's event time, so its
-  precision is bounded by Python and the GIL. **PENDING:** measured error below.
+  precision is bounded by Python and the GIL. Measured: median 1.44 ms, p95 3.97 ms, max
+  10.66 ms against 0.11 / 2.69 / 9.51 ms for the kernel stamp a Swift tap reads (table below).
+- Its macOS observer drops events from other processes as "injected" (source pid above 0). Only
+  with a patch in my test venv did it record my synthetic moves; real input is unaffected.
 - Audio is a separate wall-clock-anchored stream with no drift correction, kept as FLAC in
   SQLite, so it cannot share a container clock with the video.
 - No secure-input handling (the brief requires none logged), and a Python 3.11+ runtime plus
@@ -80,14 +82,43 @@ clock; adopting it would need a post-hoc mux. [inferred: from source, not tried]
 
 | Item | openadapt-capture | Thin Swift prototype |
 |---|---|---|
-| Event time error vs posted time, median / p95 / max ms | **PENDING** | **PENDING** (event stamp and callback clock) |
-| 10-minute mic drift, ms | **PENDING** | **PENDING** |
-| Video PTS vs host clock | **PENDING** | **PENDING** |
-| Network connections during capture | **PENDING** | n/a (no network code) |
+| Event time error vs posted time, median / p95 / max ms (n=1000) | 1.439 / 3.969 / 10.655 (wall-clock stamp) | 0.111 / 2.694 / 9.509 (kernel event stamp); 0.810 / 4.393 / 11.228 (callback clock) |
+| 10-minute mic drift, ms (frames / rate minus elapsed) | -260 (16 kHz, 599.99 s of samples in 600.25 s) | -107 (48 kHz, 600.10 s in 600.21 s); a 120 s run gave -134 |
+| Video PTS vs host clock | not measured (it writes frames through FFmpeg, no PTS to compare) | 60 s SCStream: 1804 frames, PTS span 61.567 s vs mach span 61.552 s (14.6 ms apart); PTS minus receipt time -14 to +104 ms |
+| Network connections during capture | none: 1,900 two-second `lsof -i` samples over all runs showed only `127.0.0.1` listening sockets from its worker processes | n/a (no network code) |
 
-Harnesses: `spike/run.sh events|audio|video`, throwaway code, built and compiled, **not yet run**.
-Method: `CGEventPost` mouse moves at unique coordinates, with mach time and wall time read just before
-each post; mic stream for 600 s, frames / rate against the monotonic clock.
+Harnesses: `spike/run.sh events|audio|video`, throwaway code. Method: `CGEventPost` mouse moves at
+unique coordinates (50 to 200 ms apart), with mach time and wall time read just before each post;
+the error is recorded time minus posted time, matched by coordinates. Machine: M1, 8 GB, macOS
+26.5.2, run 2026-12-15 with Cameron away from the Mac; Chromium, Docket, Calendar and menu-bar
+helpers were open, no other capture app. Permissions: Terminal already held all four.
+
+Reading the numbers:
+
+- Events: the Swift error is one-way latency from the post to the tap and is small; both are
+  within 11 ms at worst. openadapt-capture's median is 1.3 ms later than the kernel stamp, which
+  is fine for sentence-level sync. The injected-event filter above is the larger issue for
+  tests, and a different one for real input.
+- Mic drift: a 10-minute number is mostly a fixed start and stop offset (Swift: -134 ms at
+  120 s, -107 ms at 600 s, so no growth); I cannot separate drift from that offset below about
+  0.2 s. Neither shows drift beyond ~0.3 s in 10 minutes. openadapt-capture's extra 150 ms is one
+  run and may be start-up latency. Its audio has no host-time stamps, so any gap would go
+  unseen. Swift also reports buffer host time against sample count: 0.8 ms apart over 600 s.
+- Video: the SCStream clock tracks the host clock within 15 ms per minute. Not run for
+  openadapt-capture.
+- Network: nothing left the machine during any capture. One-line caveat: two-second sampling can
+  miss a very short connection.
+
+Failed or odd runs, kept for honesty:
+
+- The first events run was spoiled by Cameron's own input (145 of 1000 matched); rerun clean.
+- Four of my harness bugs were fixed along the way (spawn guard, images flag, file race, enum
+  compare). The openadapt run needs `capture_images=True`: it refuses to start with video and
+  images both off.
+- Two Swift mic runs ended early: 30.1 s of 600 s when run beside the openadapt mic test, and
+  86 s of 600 s when run alone. A 120 s and a second 600 s solo run were complete. Cause not found;
+  the recorder will need to detect a stopped engine and say so.
+- AAC in `video.mp4` was not built or tested for either candidate; the answer above rests on source.
 
 ## Reader CLI language: Swift
 
