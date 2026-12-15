@@ -50,3 +50,11 @@ that holds for each candidate.
 Rejected: `audio.flac` as a separate file.
 Settled: Cameron, root sidechat.
 Recorded: TEL-2 #27486.
+
+## 2026-12-15: Thin Swift recorder; reader CLI in Swift
+Why: structure. AAC in `video.mp4` on one container clock, secure-input handling in a tap we
+own, no Python runtime, no TEL-3 licence points. The timing numbers do not separate the
+candidates (both under one 60 fps frame).
+Rejected: openadapt-capture as the core; Rust for the reader CLI.
+Settled: Cameron, TEL-2 #27579.
+Recorded: TEL-2 #27579.

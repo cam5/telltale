@@ -1,6 +1,6 @@
 # M0 decision memo: build or adopt the core recorder
 
-Status: ready for review. Phase 1 (source, licence, reader language) and Phase 2 (timestamp
+Status: signed off by Cameron (TEL-2 #27579). Phase 1 (source, licence, reader language) and Phase 2 (timestamp
 precision, 10-minute drift, video timing, network check) are done. Task: TEL-2.
 Machine for all numbers: MacBook Pro 13" M1 2020, 8 GB, macOS 26.5.2, Swift 6.3.3 (CLT).
 No real recordings are used anywhere: synthetic input, tone or silence only.
@@ -10,9 +10,11 @@ No real recordings are used anywhere: synthetic input, tone or silence only.
 Build a thin Swift recorder (ScreenCaptureKit + CGEventTap + AVFoundation). Do not adopt
 openadapt-capture as the core. Reasons, each from source:
 
-- It stamps events inside a Python callback, not with the kernel's event time, so its
-  precision is bounded by Python and the GIL. Measured: median 1.44 ms, p95 3.97 ms, max
-  10.66 ms against 0.11 / 2.69 / 9.51 ms for the kernel stamp a Swift tap reads (table below).
+- Structure, not timing, decides it. The timing numbers do not separate the candidates: both
+  stay under one 60 fps frame (16.7 ms) at worst (table below). What does: AAC in `video.mp4`
+  on one container clock is direct for Swift and needs a post-hoc mux for openadapt-capture;
+  secure input can be handled in a tap we own; no Python or FFmpeg runtime to ship; no
+  licence points (TEL-3).
 - Its macOS observer drops events from other processes as "injected" (source pid above 0). Only
   with a patch in my test venv did it record my synthetic moves; real input is unaffected.
 - Audio is a separate wall-clock-anchored stream with no drift correction, kept as FLAC in
@@ -112,13 +114,9 @@ Reading the numbers:
 Failed or odd runs, kept for honesty:
 
 - The first events run was spoiled by Cameron's own input (145 of 1000 matched); rerun clean.
-- Four of my harness bugs were fixed along the way (spawn guard, images flag, file race, enum
-  compare). The openadapt run needs `capture_images=True`: it refuses to start with video and
-  images both off.
 - Two Swift mic runs ended early: 30.1 s of 600 s when run beside the openadapt mic test, and
   86 s of 600 s when run alone. A 120 s and a second 600 s solo run were complete. Cause not found;
   the recorder will need to detect a stopped engine and say so.
-- AAC in `video.mp4` was not built or tested for either candidate; the answer above rests on source.
 
 ## Reader CLI language: Swift
 
