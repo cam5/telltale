@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [.executable(name: "telltale", targets: ["telltale"])],
     targets: [
-        // Pure logic: raw events -> ledger, ledger -> overlay.ass, manifest. No capture, no I/O.
+        // Logic the tests can reach: raw events -> ledger, ledger -> overlay.ass, the audio append, timers. No capture.
         .target(name: "TelltaleCore"),
         // CLI: `telltale record` and `telltale overlay`.
         .executableTarget(name: "telltale", dependencies: ["TelltaleCore"]),

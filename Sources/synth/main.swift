@@ -1,12 +1,17 @@
 // M1 test fixture, not product code. Covers the main display with a black window that flashes white while the
 // mouse button is down, then posts a fixed 2-minute script of synthetic input (clicks, double-clicks, drags,
 // scrolls, typing, a shortcut, a pause, a stretch under secure input). Synthetic text only.
-// usage: synth <truth.jsonl> [seconds=120]
+// The window must cover the screen for as long as the recorder runs, so the session script drives it through files in
+// <control-dir>: synth writes `up` once the window shows, starts the script when `go` appears, and exits on `stop`.
+// usage: synth <truth.jsonl> <control-dir> [seconds=120]
 import AppKit
 import Carbon.HIToolbox
+import TelltaleCore
 
 let truthPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/dev/null"
-let total = CommandLine.arguments.count > 2 ? Double(CommandLine.arguments[2])! : 120
+let ctl = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : NSTemporaryDirectory()
+let total = CommandLine.arguments.count > 3 ? Double(CommandLine.arguments[3])! : 120
+func there(_ name: String) -> Bool { FileManager.default.fileExists(atPath: ctl + "/" + name) }
 var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb)
 func ns() -> UInt64 { mach_absolute_time() &* UInt64(tb.numer) / UInt64(tb.denom) }
 var truth = ""
@@ -24,7 +29,7 @@ final class Flash: NSView {
 final class Win: NSWindow { override var canBecomeKey: Bool { true } }
 
 let app = NSApplication.shared; app.setActivationPolicy(.regular)
-let scr = NSScreen.main!.frame
+let scr = NSScreen.screens[0].frame   // the primary display, the one the recorder records (`main` is the one with focus)
 let win = Win(contentRect: scr, styleMask: .borderless, backing: .buffered, defer: false)
 let view = Flash(frame: scr); view.wantsLayer = true; view.white = false
 win.contentView = view; win.level = .screenSaver; win.backgroundColor = .black
@@ -83,13 +88,32 @@ script += [
     (86.5, { DisableSecureEventInput() }),
     (92.5, { chord(35, [.maskControl, .maskAlternate, .maskCommand]) }),   // pause hotkey
     (94.5, { click(500, 500); type("unseen") }),                          // must not appear in the ledger
-    (97.5, { chord(35, [.maskControl, .maskAlternate, .maskCommand]) }),   // resume
+    (98.5, { chord(35, [.maskControl, .maskAlternate, .maskCommand]) }),   // resume
     (104.5, { click(700, 400) }),
     (110.5, { click(250, 650) }),
 ]
 // A serial background queue: the click helpers sleep between down and up, and on the main thread that blocked the
 // window from drawing the flash (it showed for 3 of 18 clicks).
 let q = DispatchQueue(label: "synth.script")
-for (t, f) in script where t < total - 2 { q.asyncAfter(deadline: .now() + t, execute: f) }
-DispatchQueue.main.asyncAfter(deadline: .now() + total) { try? truth.write(toFile: truthPath, atomically: true, encoding: .utf8); FileHandle.standardError.write("synth: \(downs) mouse-downs seen\n".data(using: .utf8)!); exit(0) }
+var timers: [DispatchSourceTimer] = []
+func finish() {
+    try? truth.write(toFile: truthPath, atomically: true, encoding: .utf8)
+    FileHandle.standardError.write("synth: \(downs) mouse-downs seen\n".data(using: .utf8)!); exit(0)
+}
+func start() {
+    let t0 = ns()
+    for (t, f) in script where t < total - 2 {
+        timers.append(exactTimer(after: t, queue: q) {
+            FileHandle.standardError.write(String(format: "synth: step scheduled %.3f s, fired %.3f s\n", t, Double(ns() - t0) / 1e9).data(using: .utf8)!)
+            f()
+        })
+    }
+}
+var started = false
+let began = ns()
+let poll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+    if !started && there("go") { started = true; start() }
+    if there("stop") || Double(ns() - began) / 1e9 > total + 120 { finish() }
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { FileManager.default.createFile(atPath: ctl + "/up", contents: nil) }
 app.run()

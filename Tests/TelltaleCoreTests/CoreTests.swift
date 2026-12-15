@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import os
 @testable import TelltaleCore
 
 let clock = SessionClock(anchorEpochMs: 1_800_000_000_000, videoStartMs: 100)
@@ -79,7 +80,41 @@ func merged(_ r: [RawEvent], redact: Bool = false) -> [LedgerEvent] { mergeEvent
     let l = merged([ev(.down, 1100, x: 100, y: 200), ev(.up, 1150, x: 100, y: 200), ev(.key, 2000, code: 4, chars: "{a}")])
     let a = makeASS(l, width: 1470, height: 956)
     #expect(a.contains("PlayResX: 1470"))
-    #expect(a.contains("Dialogue: 0,0:00:01.00,0:00:01.40,Shape"))   // click at t_video 1000 ms, shown 400 ms
+    #expect(a.contains("Dialogue: 0,0:00:01.03,0:00:01.43,Shape"))   // click at t_video 1000 ms, drawn a frame later, shown 400 ms
+    #expect(makeASS(l, width: 1470, height: 956, mouseDelayMs: 0).contains("Dialogue: 0,0:00:01.00,0:00:01.40,Shape"))
+    #expect(l[0].t_video_ms == 1000)                                 // the ledger keeps the event time
+    #expect(a.contains("Dialogue: 0,0:00:01.90,0:00:03.40,Typed"))   // keys are not delayed
     #expect(a.contains("\\{a\\}"))
     #expect(assTime(61_234) == "0:01:01.23")
+}
+
+@Test func overlayDelaysDoubleClickAndDrag() {
+    let l = merged([ev(.down, 1100, x: 5, y: 5), ev(.up, 1150, x: 5, y: 5), ev(.down, 1200, x: 5, y: 5, state: 2), ev(.up, 1250, x: 5, y: 5, state: 2),
+                    ev(.down, 3100), ev(.drag, 3200, x: 50), ev(.up, 3600, x: 100)])
+    let a = makeASS(l, width: 100, height: 100)
+    #expect(a.contains("Dialogue: 0,0:00:01.03,0:00:01.63,Shape"))   // double-click
+    #expect(a.components(separatedBy: "Dialogue: 0,0:00:03.03,0:00:03.93,Shape").count == 3)   // drag line and start ring
+    #expect(a.contains("Dialogue: 0,0:00:03.53,0:00:03.93,Shape"))   // drag end ring
+}
+
+@Test func disabledTapIsIgnoredWhileFinishing() {
+    #expect(tapDisabledIncident(byTimeout: false, finishing: true, atMs: 5) == nil)
+    #expect(tapDisabledIncident(byTimeout: true, finishing: false, atMs: 5) == "tap disabled (timeout) at 5 ms; events may be missing")
+}
+
+@Test func exactTimerFiresOnTime() async {
+    let from = DispatchTime.now().uptimeNanoseconds
+    var timer: DispatchSourceTimer?
+    await withCheckedContinuation { c in timer = exactTimer(after: 2, queue: DispatchQueue(label: "t")) { c.resume() } }
+    timer?.cancel()
+    let s = Double(DispatchTime.now().uptimeNanoseconds - from) / 1e9
+    #expect(s >= 2 && s < 2.1)   // default leeway would allow 2.2
+}
+
+@Test func repeatingTimerFiresWhenStartedFromAnAsyncContext() async throws {
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let t = repeatingTimer(every: 0.1, queue: DispatchQueue(label: "r")) { count.withLock { $0 += 1 } }
+    try await Task.sleep(nanoseconds: 800_000_000)
+    t.cancel()
+    #expect(count.withLock { $0 } >= 3)
 }

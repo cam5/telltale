@@ -38,10 +38,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     // audio
     let engine = AVAudioEngine()
     var aRate = 0.0, aChannels = 0, aFrames: Int64 = 0
+    var aNotAccepted = 0                     // mic buffers the writer did not take
+    var resumedNs: UInt64 = 0                // a buffer that starts before this was captured during a pause
     var aFirstNs: UInt64 = 0, aLastNs: UInt64 = 0
     var aIncidents: [AudioIncident] = []
     var aStalled = false, aDead = false
-    var watchdog: Timer?
+    var watchdog: DispatchSourceTimer?
+    var durationTimer: DispatchSourceTimer?
 
     init(_ o: Options) { opt = o }
 
@@ -59,7 +62,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let id = CGMainDisplayID()
             guard let d = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else { throw Err("no display") }
             display = d
-            scale = Double(NSScreen.main?.backingScaleFactor ?? 2)
+            scale = Double(NSScreen.screens.first?.backingScaleFactor ?? 2)
             vw = d.width; vh = d.height          // points: ledger coordinates map 1:1
             let cfg = SCStreamConfiguration()
             cfg.width = vw; cfg.height = vh; cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
@@ -82,7 +85,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             guard writer.startWriting() else { throw Err("writer: \(writer.error?.localizedDescription ?? "?")") }
         }
         if opt.mic { try startAudio() }
-        guard opt.screen else { watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkAudio() }
+        guard opt.screen else { watchdog = repeatingTimer(every: 1, queue: .main) { [weak self] in self?.checkAudio() }
             warn("audio-only recording to \(opt.out); no input is recorded"); return }
         try startTap()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
@@ -92,7 +95,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if let app = NSWorkspace.shared.frontmostApplication {   // the app in front at start
             var e = RawEvent(kind: .focus, t: nowOff()); e.chars = app.localizedName ?? "?"; raw.append(e)
         }
-        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkAudio() }
+        watchdog = repeatingTimer(every: 1, queue: .main) { [weak self] in self?.checkAudio() }
         warn("recording to \(opt.out); stop with Ctrl-C; pause/resume with \(pauseHotkey)")
     }
 
@@ -132,24 +135,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock(); defer { lock.unlock() }
         if aFirstNs == 0 { aFirstNs = ns }
         aLastNs = ns; aFrames += Int64(buf.frameLength)
-        if sessionStartNs == nil, vIn == nil, let sb = makeSampleBuffer(buf, ns) {   // audio-only session: it starts with the first buffer
+        if sessionStartNs == nil, vIn == nil {   // audio-only session: it starts with the first buffer
+            guard let sb = pcmSampleBuffer(buf, atNs: ns) else { aNotAccepted += 1; return }
             sessionStartNs = ns; writer.startSession(atSourceTime: sb.presentationTimeStamp)
         }
-        guard let a = aIn, let start = sessionStartNs, ns >= start, !paused, !finishing, !aDead,
-              a.isReadyForMoreMediaData, writer.status == .writing, let sb = makeSampleBuffer(buf, ns) else { return }
-        a.append(sb)
-    }
-    func makeSampleBuffer(_ buf: AVAudioPCMBuffer, _ ns: UInt64) -> CMSampleBuffer? {
-        var sb: CMSampleBuffer?
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(aRate)),
-                                        presentationTimeStamp: CMTime(value: Int64(ns), timescale: 1_000_000_000), decodeTimeStamp: .invalid)
-        guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil,
-                                   formatDescription: buf.format.formatDescription, sampleCount: CMItemCount(buf.frameLength),
-                                   sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sb) == noErr,
-              let s = sb,
-              CMSampleBufferSetDataBufferFromAudioBufferList(s, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault,
-                                                             flags: 0, bufferList: buf.audioBufferList) == noErr else { return nil }
-        return s
+        guard let a = aIn, let start = sessionStartNs, ns >= start, !finishing, !aDead else { return }
+        if !appendAudio(buf, atNs: ns, silent: paused || ns < resumedNs, to: a, writer: writer) { aNotAccepted += 1 }
     }
     func incident(_ kind: String, _ detail: String) {
         let i = AudioIncident(t_ms: Int(nowOff().rounded()), kind: kind, detail: detail)
@@ -201,7 +192,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func handle(_ type: CGEventType, _ ev: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            tapIncidents.append("tap disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input")) at \(Int(nowOff())) ms; events may be missing")
+            guard let note = tapDisabledIncident(byTimeout: type == .tapDisabledByTimeout, finishing: lock.withLock({ finishing }), atMs: Int(nowOff())) else { return }
+            tapIncidents.append(note)
             if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }; return
         }
         let t = off(ev.timestamp)                     // kernel event time: CGEvent stamps are already ns on the mach clock
@@ -231,14 +223,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         raw.append(e)
     }
     func togglePause(_ t: Double) {
-        lock.lock(); paused.toggle(); let p = paused; lock.unlock()
+        lock.lock(); paused.toggle(); let p = paused
+        if !p { resumedNs = anchor.ns + UInt64(max(0, t) * 1e6) }
+        lock.unlock()
         if p { pauseStart = t; warn("paused") } else { pauses.append(Pause(start_ms: Int(pauseStart ?? t), end_ms: Int(t))); pauseStart = nil; warn("resumed") }
     }
 
     // MARK: stop
     func stop() async throws {
         let stopNs = nowNs(); let stopOff = off(stopNs)
-        watchdog?.invalidate()
+        watchdog?.cancel()
         lock.withLock { finishing = true }
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
         if opt.mic { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
@@ -259,7 +253,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
         let lastOff = aLastNs == 0 ? -1 : Int(off(aLastNs).rounded())
         let span = aLastNs > aFirstNs ? Int(Double(aLastNs - aFirstNs) / 1e6) : 0
-        let early = opt.mic && (aDead || aLastNs == 0 || stopOff - off(aLastNs) > 2000 + (Double(pauses.map { $0.end_ms - $0.start_ms }.reduce(0, +)) * 0))
+        let early = opt.mic && (aDead || aLastNs == 0 || stopOff - off(aLastNs) > 2000)
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let m = Manifest(
             session_id: URL(fileURLWithPath: opt.out).lastPathComponent, tool: "telltale 0.1 (M1)", os_version: ProcessInfo.processInfo.operatingSystemVersionString,
@@ -269,13 +263,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             video: .init(file: "video.mp4", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((stopOff - vStart).rounded()), frames: frames, dropped_writer_not_ready: notReady),
             audio: .init(enabled: opt.mic, codec: "aac", sample_rate: aRate, channels: aChannels, frames_received: aFrames,
                          received_ms: aRate > 0 ? Int(Double(aFrames) / aRate * 1000) : 0, recorded_span_ms: span, last_buffer_offset_ms: lastOff,
-                         ended_early: early, incidents: aIncidents),
+                         ended_early: early, buffers_not_accepted: aNotAccepted, incidents: aIncidents),
             pauses: pauses, privacy: .init(redact_text: opt.redact, secure_input_keys_dropped: secureDropped, pause_hotkey: pauseHotkey),
             event_tap_incidents: tapIncidents, ledger_events: ledger.count,
             files: ["video.mp4", "ledger.jsonl", "overlay.ass", "manifest.json"])
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(m).write(to: URL(fileURLWithPath: opt.out + "/manifest.json"))
-        warn("done: \(ledger.count) events, \(frames) frames, audio ended_early=\(early), incidents=\(aIncidents.count)")
+        warn("done: \(ledger.count) events, \(frames) frames, audio ended_early=\(early), incidents=\(aIncidents.count), buffers not accepted=\(aNotAccepted)")
     }
 }
 

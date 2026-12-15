@@ -21,6 +21,7 @@ public struct Manifest: Codable, Sendable {
         public var recorded_span_ms: Int                                   // first to last buffer, host clock
         public var last_buffer_offset_ms: Int
         public var ended_early: Bool                                       // no audio for the final seconds of the session
+        public var buffers_not_accepted: Int                                // mic buffers the writer did not take
         public var incidents: [AudioIncident]
     }
     public struct Privacy: Codable, Sendable { public var redact_text: Bool; public var secure_input_keys_dropped: Int; public var pause_hotkey: String }

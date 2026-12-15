@@ -12,7 +12,7 @@ one host clock), `ledger.jsonl`, `overlay.ass` and `manifest.json`. `telltale ov
 `overlay.ass` from the ledger.
 
 - Timing: the wall clock is read once (`Anchor`). Every event time is its kernel event stamp
-  (`CGEvent.timestamp`, mach time) minus the anchor's mach time. `t_epoch_ms` is anchor plus offset;
+  (`CGEvent.timestamp`, nanoseconds on the mach clock, not mach ticks) minus the anchor's time on that clock. `t_epoch_ms` is anchor plus offset;
   `t_video_ms` is the offset minus the first video frame's offset (`manifest.video.start_offset_ms`).
   Video and mic samples carry host-clock presentation times, so they share the container clock.
 - Ledger fields: the brief's minimum (`t_epoch_ms`, `t_video_ms`, `type`, `pos`, `target` always null,
@@ -30,7 +30,71 @@ one host clock), `ledger.jsonl`, `overlay.ass` and `manifest.json`. `telltale ov
   if the input format is unchanged, and ends audio (and says so) if it changed; a one-second watchdog
   flags an engine that is not running or no buffer for 2 s. Every incident goes in `manifest.audio.incidents`
   with its offset, and `audio.ended_early` is true if audio stops more than 2 s before the end.
+  `audio.buffers_not_accepted` counts mic buffers the AAC track did not take (writer not ready, no sample buffer,
+  failed append). The watchdog did not run in the measurements below (see "Fixed after review").
 - No network code exists in the recorder; the session script samples `lsof -i` on the recorder for the run.
+
+## Fixed after review (TEL-2 #27878): measured with no capture
+
+No screen or mic recording was made for this section. The numbers under "Measurements" are from the run before
+these fixes; the next recording replaces them.
+
+**Pauses moved later audio earlier.** A synthesized tone fed to `AVAssetWriter` with the recorder's settings,
+15 s of timestamps with no buffers from 5 s to 10 s, read back with `ffprobe` and `ffmpeg`:
+
+| input | audio stream duration | second tone (recorded at 10 s) plays at |
+|---|---|---|
+| hole in the timestamps (before) | 10.000 s | 5.0 s |
+| silence for the pause (after) | 15.000 s | 10.0 s |
+
+No packet timestamp jumped in the "before" file: the samples are packed back to back. The recorder now writes
+zeros while paused. A test covers it. Not covered: a buffer the writer does not take, or an engine restart,
+still leaves a hole and moves later audio earlier; both show in the manifest. A late first buffer is kept
+(a 1.5 s lead stayed 1.5 s).
+
+**Late timers were timer leeway.** One mechanism per process, seconds late against schedule, AC power:
+
+| mechanism | at 34.5 s | at 92.5 s | at 97.5 s | at 126 s |
+|---|---|---|---|---|
+| `asyncAfter` (the fixture used it) | 3.447 | 9.249 | 4.251 | 12.597 |
+| `Task.sleep` (`--duration` used it) | | | | 12.552 |
+| strict `DispatchSourceTimer`, zero leeway | 0.000 | 0.000 | 0.000 | 0.000 |
+
+`asyncAfter` and `Task.sleep` with a `beginActivity(.userInitiatedAllowingIdleSystemSleep, .latencyCritical)`
+assertion, the usual opt-out from App Nap, were as late as without it, so App Nap is not what delayed them.
+The default leeway is about 10% of the delay, and the system batches wakeups inside it: the 92.5 s and 97.5 s
+steps fired together at 101.75 s. That is the 0.84 s pause (posted event times of the last run put every step
+10% late). The recorder and the fixture now use exact timers, and both log scheduled against fired time.
+The 133.67 s video is this 126 s sleep firing late, less the 2.79 s before the first frame [inferred].
+
+**The mic watchdog never ran.** It was a `Timer` scheduled from an async method, on a thread with no run loop: a
+probe of that pattern fired 0 times in 5 s. It is now a dispatch timer on the main queue, with a test. "No early
+stops" below still holds: it rests on `received_ms`, the last buffer time and the config-change notification.
+
+**The event tap** no longer logs or undoes the disable that `stop()` itself causes. **Mouse marks** (click,
+double-click, drag) are drawn 33 ms after their ledger time; the ledger is unchanged.
+
+**Overlay tool.** It now looks for each mark's ring at that mark's own position, red or orange (drag start against
+flash on, drag end against flash off), and prints one row per mark. The old tool looked for any red pixel turning
+on, so a ring that appeared while another was still on screen had no edge. That, with steps bunched by the
+late timers, is the likely reason 5 of 18 clicks had no offset [inferred: the video is deleted].
+
+**VLC.** The headless transcode is replaced by playback through VLC's y4m video output (no window, software
+decoding: with the hardware decoder VLC cannot blend the subtitles). On a synthetic clip with a flash one frame
+after each of 13 marks, two runs gave identical per-frame output, raw and delayed, and VLC's offsets matched mpv's:
+
+| synthetic clip, 13 marks | raw median (range) | delayed median (range) | within one frame |
+|---|---|---|---|
+| mpv | -1 (-1 to 0) | 0 (0 to 1) | 13/13 both |
+| VLC | -1 (-1 to 0) | 0 (0 to 1) | 13/13 both |
+
+This checks the tool and the players' subtitle timing, not the recorder. 33 ms becomes 3 or 4 centiseconds in
+ASS, so about one mark in ten may not move a frame [inferred: rounding].
+
+**Screen capture in the last run.** The fixture window closed when its script ended (120 s) and the recorder
+ran until about 133 s, so the video's last seconds, like its first second or two, showed the real screen
+[inferred: script timing]. That video is deleted. The fixture window now goes up before recording starts and
+closes after the recorder exits.
 
 ## Measurements
 
@@ -96,13 +160,9 @@ Four earlier session runs this day were not usable; the fixes are in this MR.
 
 ## Overlay check method and limits
 
-`scripts/m1-session.sh` runs the `synth` fixture (a black window over the whole main display that turns
-white while the mouse button is down, with a fixed 2-minute script of synthetic input) under the recorder.
-`scripts/overlay-check.sh` resamples the video to 30 fps, has VLC render `overlay.ass` over it (headless
-transcode with subtitle overlay), and finds for each overlay ring the frame where the white flash starts.
-Offsets are in 30 fps frames.
-
-- mpv renders `overlay.ass` through `mpv --vo=image` (JPEG frames, then the same detector). This ffmpeg has no libass.
-  One session, one run per player: the numbers are a sample, not a distribution.
-- VLC's transcode path adds its own subtitle timing noise. On a generated clip with known offsets the tool
-  returned 0, 3 and 2 frames for expected 0, 3 and 0: up to two frames of the renderer's own jitter.
+`scripts/m1-session.sh` puts up the `synth` fixture (a black window over the whole main display that turns white
+while the mouse button is down), records a fixed 2-minute script of synthetic input, then prints `ffprobe` of the
+video, the manifest numbers and `scripts/overlay-check.sh`, and deletes the video. The check resamples to 30 fps and
+renders `overlay.ass`, raw and delayed, in mpv (`--vo=image`, libass) and in VLC (y4m output). Offsets are ring
+frame minus flash frame within one rendering, in 30 fps frames. One session is a sample, not a distribution.
+The overlay table under "Measurements" used the earlier tool (red rings only, VLC transcode).

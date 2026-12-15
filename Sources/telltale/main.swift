@@ -4,7 +4,8 @@ import TelltaleCore
 
 let usage = """
 usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--no-mic] [--no-screen]
-       telltale overlay DIR        regenerate DIR/overlay.ass from DIR/ledger.jsonl
+       telltale overlay DIR [--mouse-delay-ms N] [--out FILE]
+                                   regenerate DIR/overlay.ass (or FILE) from DIR/ledger.jsonl
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
 """
 var args = Array(CommandLine.arguments.dropFirst())
@@ -14,11 +15,22 @@ args.removeFirst()
 switch cmd {
 case "overlay":
     guard let dir = args.first else { print(usage); exit(2) }
+    var delay = mouseDrawDelayMs, out = dir + "/overlay.ass"
+    var j = 1
+    while j < args.count {
+        guard j + 1 < args.count else { print(usage); exit(2) }
+        switch args[j] {
+        case "--mouse-delay-ms": guard let n = Int(args[j + 1]) else { print(usage); exit(2) }; delay = n
+        case "--out": out = args[j + 1]
+        default: print(usage); exit(2)
+        }
+        j += 2
+    }
     let text = try String(contentsOfFile: dir + "/ledger.jsonl", encoding: .utf8)
     let ev = try text.split(separator: "\n").map { try JSONDecoder().decode(LedgerEvent.self, from: Data($0.utf8)) }
     let man = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/manifest.json"))) as! [String: Any]
     let v = man["video"] as! [String: Any]
-    try makeASS(ev, width: v["width"] as! Int, height: v["height"] as! Int).write(toFile: dir + "/overlay.ass", atomically: true, encoding: .utf8)
+    try makeASS(ev, width: v["width"] as! Int, height: v["height"] as! Int, mouseDelayMs: delay).write(toFile: out, atomically: true, encoding: .utf8)
 case "record":
     var o = Options()
     var i = 0
@@ -47,7 +59,12 @@ case "record":
     _ = sources
     Task {
         do { try await rec.start() } catch { warn("start failed: \(error)"); exit(1) }
-        if let d = o.duration { try? await Task.sleep(nanoseconds: UInt64(d * 1e9)); requestStop() }
+        guard let d = o.duration else { return }
+        let from = nowNs()
+        rec.durationTimer = exactTimer(after: d, queue: .main) {
+            warn(String(format: "duration stop: scheduled %.3f s, fired %.3f s", d, Double(nowNs() - from) / 1e9))
+            requestStop()
+        }
     }
     NSApplication.shared.setActivationPolicy(.prohibited)
     RunLoop.main.run()

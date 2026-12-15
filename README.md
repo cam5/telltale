@@ -11,7 +11,7 @@ Status: milestone 1 (core capture), in review. Build with SwiftPM (Command Line 
 swift build -c release --scratch-path ~/Library/Caches/telltale/build
 scripts/test.sh                                  # unit tests (swift-testing via the CLT framework path)
 telltale record --out DIR [--duration S] [--redact-text] [--no-mic] [--no-screen]
-telltale overlay DIR                             # regenerate overlay.ass from ledger.jsonl
+telltale overlay DIR [--mouse-delay-ms N] [--out FILE]   # regenerate overlay.ass from ledger.jsonl
 ```
 
 `record` needs Screen Recording, Input Monitoring and Microphone for the app you run it from.
