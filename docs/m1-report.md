@@ -67,9 +67,11 @@ the 17 flashes had a matching ring; the rest had none within 15 frames):
 | player | n | min | median | max | within one frame |
 |---|---|---|---|---|---|
 | mpv 0.42.0 (`--vo=image`, libass) | 13 | -2 | -1 | -1 | 11/13 |
-| VLC (headless transcode, soverlay) | 13 | -2 | -1 | 7 | 5/13 |
+| VLC, first render (headless transcode, soverlay) | 13 | -2 | -1 | 7 | 5/13 |
+| VLC, second render of the same video | 13 | -2 | -1 | 5 | 7/13 |
 
-Per click, mpv: -2 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1. VLC: -1 -2 3 -1 -1 2 -1 -2 -2 -2 -2 7 -1.
+Per click, mpv: -2 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1. VLC first: -1 -2 3 -1 -1 2 -1 -2 -2 -2 -2 7 -1;
+second: -1 -1 5 2 4 -1 -1 -1 -1 5 2 -2 -1. The same video gives different VLC offsets on each render; mpv gave the same twice.
 Both medians are -1 frame, matching the display latency above. mpv meets the one-frame target for 11 of 13
 clicks (the other two are 2 frames early). VLC's spread is wider; its transcode path adds up to two frames of
 its own jitter (see limits), so I do not claim a VLC miss from this. mpv was installed by Cameron during the run
@@ -88,7 +90,7 @@ Four earlier session runs this day were not usable; the fixes are in this MR.
 - Runs 3 and 4: flashes showed for 3 of 18 clicks. The fixture slept on the main thread between mouse-down and
   mouse-up, so the window never drew the flash. The script now runs on a background queue, and a global
   monitor flips the flash when the window is not active. 17 of 18 flashes in the final run.
-- The overlay script died after VLC because it looked for `overlaycheck` in the debug build; it now uses release.
+- The overlay script died after VLC (wrong build directory, then a failing `kill` under `set -e`); both fixed, and it now also renders in mpv when installed.
 - Still odd: in the final run the fixture script ran about 9 s late after the secure-input step, so the pause and
   resume chords were 0.84 s apart instead of 5 s. The privacy checks above still held. Cause not found.
 

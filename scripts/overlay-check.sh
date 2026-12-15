@@ -19,7 +19,7 @@ P=$!; last=-1; same=0; n=0
 while kill -0 $P 2>/dev/null; do   # VLC does not exit by itself in sout mode: stop when the file stops growing
   sleep 2; n=$((n + 1)); [ $n -gt 400 ] && { kill $P; echo "VLC did not finish in 800 s" >&2; break; }; sz=$(stat -f %z "$W/vlc.avi" 2>/dev/null || echo 0)
   if [ "$sz" = "$last" ] && [ "$sz" != 0 ]; then same=$((same + 1)); else same=0; fi
-  last=$sz; [ $same -ge 3 ] && kill $P 2>/dev/null
+  last=$sz; if [ $same -ge 3 ]; then kill $P 2>/dev/null || true; wait $P 2>/dev/null || true; break; fi
 done
 ffmpeg -v error -y -i "$W/cfr.mp4" -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $VW $VH > "$W/direct.txt"
 ffmpeg -v error -y -i "$W/vlc.avi" -vf fps=30 -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $VW $VH > "$W/vlc.txt"
