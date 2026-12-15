@@ -82,6 +82,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             guard writer.startWriting() else { throw Err("writer: \(writer.error?.localizedDescription ?? "?")") }
         }
         if opt.mic { try startAudio() }
+        guard opt.screen else { watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkAudio() }
+            warn("audio-only recording to \(opt.out); no input is recorded"); return }
         try startTap()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             guard let self, !self.paused, !self.finishing, let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
@@ -130,6 +132,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock(); defer { lock.unlock() }
         if aFirstNs == 0 { aFirstNs = ns }
         aLastNs = ns; aFrames += Int64(buf.frameLength)
+        if sessionStartNs == nil, vIn == nil, let sb = makeSampleBuffer(buf, ns) {   // audio-only session: it starts with the first buffer
+            sessionStartNs = ns; writer.startSession(atSourceTime: sb.presentationTimeStamp)
+        }
         guard let a = aIn, let start = sessionStartNs, ns >= start, !paused, !finishing, !aDead,
               a.isReadyForMoreMediaData, writer.status == .writing, let sb = makeSampleBuffer(buf, ns) else { return }
         a.append(sb)
