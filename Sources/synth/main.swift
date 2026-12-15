@@ -10,11 +10,13 @@ let total = CommandLine.arguments.count > 2 ? Double(CommandLine.arguments[2])! 
 var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb)
 func ns() -> UInt64 { mach_absolute_time() &* UInt64(tb.numer) / UInt64(tb.denom) }
 var truth = ""
+var downs = 0   // mouse-downs the fixture itself saw (local plus global), reported to stderr at exit
 
 final class Flash: NSView {
     var white = false { didSet { layer?.backgroundColor = (white ? NSColor.white : NSColor.black).cgColor } }
     override var acceptsFirstResponder: Bool { true }
-    override func mouseDown(with e: NSEvent) { white = true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // the app may not be active: do not swallow the click
+    override func mouseDown(with e: NSEvent) { white = true; downs += 1 }
     override func mouseUp(with e: NSEvent) { white = false }
     override func keyDown(with e: NSEvent) {}
     override func performKeyEquivalent(with e: NSEvent) -> Bool { true }
@@ -28,6 +30,9 @@ let view = Flash(frame: scr); view.wantsLayer = true; view.white = false
 win.contentView = view; win.level = .screenSaver; win.backgroundColor = .black
 win.makeKeyAndOrderFront(nil); win.makeFirstResponder(view); app.activate(ignoringOtherApps: true)
 
+// Another app can take focus during a run (it did in the first test), and an inactive window gets no mouse events:
+// a global monitor (sees events sent to other apps) flips the flash too.
+NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in view.white = e.type == .leftMouseDown; if e.type == .leftMouseDown { downs += 1 } }
 let H = scr.height   // CG coordinates: origin top-left, points
 func post(_ e: CGEvent?, _ what: String, _ x: Double = 0, _ y: Double = 0) {
     guard let e else { return }
@@ -50,13 +55,13 @@ func type(_ s: String) {
     for ch in s.utf16 {
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-            var c = ch; e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c); post(e, down ? "keydown" : "keyup")
+            e?.flags = []; var c = ch; e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c); post(e, down ? "keydown" : "keyup")
         }
         usleep(70_000)
     }
 }
 func chord(_ key: Int, _ flags: CGEventFlags) {
-    for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: down); e?.flags = flags; post(e, "chord") }
+    for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: down); e?.flags = down ? flags : []; post(e, "chord") }
 }
 
 // (seconds from start, action). Click positions are fixed so runs are repeatable.
@@ -82,6 +87,9 @@ script += [
     (104.5, { click(700, 400) }),
     (110.5, { click(250, 650) }),
 ]
-for (t, f) in script where t < total - 2 { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
-DispatchQueue.main.asyncAfter(deadline: .now() + total) { try? truth.write(toFile: truthPath, atomically: true, encoding: .utf8); exit(0) }
+// A serial background queue: the click helpers sleep between down and up, and on the main thread that blocked the
+// window from drawing the flash (it showed for 3 of 18 clicks).
+let q = DispatchQueue(label: "synth.script")
+for (t, f) in script where t < total - 2 { q.asyncAfter(deadline: .now() + t, execute: f) }
+DispatchQueue.main.asyncAfter(deadline: .now() + total) { try? truth.write(toFile: truthPath, atomically: true, encoding: .utf8); FileHandle.standardError.write("synth: \(downs) mouse-downs seen\n".data(using: .utf8)!); exit(0) }
 app.run()

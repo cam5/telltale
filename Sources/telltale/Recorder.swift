@@ -204,7 +204,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             tapIncidents.append("tap disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input")) at \(Int(nowOff())) ms; events may be missing")
             if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }; return
         }
-        let t = off(machToNs(ev.timestamp))          // kernel event time, same mach base as the anchor
+        let t = off(ev.timestamp)                     // kernel event time: CGEvent stamps are already ns on the mach clock
         if type == .keyDown {
             let code = Int(ev.getIntegerValueField(.keyboardEventKeycode))
             if code == kVK_ANSI_P && mods(ev.flags) == [.ctrl, .opt, .cmd] { togglePause(t); return }

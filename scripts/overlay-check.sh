@@ -6,7 +6,7 @@
 # The video is first resampled to a constant 30 fps, so offsets are in 30 fps frames.
 set -e
 S=$1; W=${2:-$HOME/Library/Caches/telltale/overlay-check}; mkdir -p "$W"
-B=${TELLTALE_BUILD:-$HOME/Library/Caches/telltale/build}/debug; HERE=$(cd "$(dirname "$0")" && pwd)
+B=${TELLTALE_BUILD:-$HOME/Library/Caches/telltale/build}/release; HERE=$(cd "$(dirname "$0")" && pwd)
 VLC=$(command -v vlc || echo /opt/homebrew/bin/vlc)
 read VW VH <<EOF2
 $(python3 -I -c "import json;v=json.load(open('$S/manifest.json'))['video'];print(v['width'],v['height'])")
@@ -24,3 +24,10 @@ done
 ffmpeg -v error -y -i "$W/cfr.mp4" -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $VW $VH > "$W/direct.txt"
 ffmpeg -v error -y -i "$W/vlc.avi" -vf fps=30 -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $VW $VH > "$W/vlc.txt"
 python3 -I "$HERE/overlay-offsets.py" "$S/ledger.jsonl" "$W/direct.txt" "$W/vlc.txt"
+if command -v mpv >/dev/null; then   # same ledger, rendered by mpv (libass) to JPEG frames, then the same detector
+  rm -rf "$W/mpv"; mkdir -p "$W/mpv"
+  mpv --no-config --really-quiet --no-audio --untimed --sub-file="$S/overlay.ass" --vo=image --vo-image-format=jpg \
+    --vo-image-jpeg-quality=95 --vo-image-outdir="$W/mpv" "$W/cfr.mp4"
+  ffmpeg -v error -y -framerate 30 -i "$W/mpv/%08d.jpg" -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $VW $VH > "$W/mpv.txt"
+  echo "mpv:"; python3 -I "$HERE/overlay-offsets.py" "$S/ledger.jsonl" "$W/direct.txt" "$W/mpv.txt"; rm -rf "$W/mpv"
+fi
