@@ -117,7 +117,7 @@ closes after the recorder exits.
 
 **The video track is 8.2 s shorter than the audio.** ScreenCaptureKit sends a frame only when the screen changes, and
 the recorder writes no closing frame, so the track ends at the last change (last frame at 114.4 s). The container still
-lasts 126.085 s. A tool that asks for a frame after the video track ends may get none [unverified]. Not changed.
+lasts 126.085 s. A tool that asks for a frame after the video track ends may get none [unverified]. Changed in TEL-5 (below).
 
 **Ledger:** 25 events (16 click, 2 double-click, 2 drag, 2 scroll, 1 `key.type` "hello telltale", 1 `key.shortcut`,
 1 `app.focus` naming `synth`). The fixture's window received all 23 mouse presses it posted, and no other app took
@@ -224,10 +224,86 @@ When that app took focus afterwards, `synth` exited with "another app is active"
 One guard was added before the final recording: `synth` now also stops if its global monitor sees a mouse press, which means the
 press reached another app. No press did, so this path has **not** run [unverified].
 
+## TEL-5: the file as recorded (2026-12-16)
+
+The M1 numbers above were measured on a 30 fps copy of `video.mp4`. On the file itself they did not hold.
+
+### Playback of a sparse file (no capture)
+
+`scripts/playback-check.py` plays an 18 s synthetic clip in real time in mpv 0.42.0 and VLC 3.0.24, never resampled,
+through outputs that write each picture shown (mpv `--vo=kitty` to a pipe, VLC y4m), so no window opens. Neither player
+redrew subtitles between video frames: VLC wrote repeat pictures on a still screen with the old subtitles on them.
+Time of the video frame on which each mark appeared and went, three runs, identical:
+
+| mark (ASS on to off, ms) | frames only on screen changes: on / off | a frame every 1/30 s: on / off |
+|---|---|---|
+| click ring, 3030 to 3430 | +170 / +1570 | +3 / +3 to +37 |
+| typed text, 6000 to 8000 | never shown | +0 to +67 / +0 |
+| click ring, 11030 to 11430 | +37 / +3570 | +3 / +3 to +37 |
+
+mpv and VLC gave the same sparse numbers. The values above 33 ms in the second column came with mpv writing about 410
+of 540 pictures (its pipe output skips some), and VLC stayed within 33 ms. A real player window was not measured.
+
+### The fix
+
+`VideoTrack` repeats the last screen frame so that there is a picture at least every 1/30 s, live, 100 ms behind the
+clock. A real frame keeps its own time, and new content is never shown before it (a busy writer did that in a first
+version; a test covers it). At stop the track is filled and ended where the audio ends; `manifest.video.duration_ms`
+and `frames` are the file's. During a pause the last frame from before it is repeated. As before, a screen that changed
+during a pause and then stayed still keeps the pre-pause picture until it next changes.
+
+Keyframes are now spaced by time (10 s, at most 300 frames). With the encoder's default they came by frame count,
+about one a second at 30 fps, and were over 90% of the file.
+
+Cost, 60 s of 1920x1080 synthetic text in real time on this Mac (AC power, in use), the recorder's H.264 settings,
+no audio; CPU is the writing process plus `VTEncoderXPCService`, percent of one core (one run each, with a scratch
+harness around `VideoTrack` that is not in the repo):
+
+| screen changes | M1: MB, CPU | 30 fps, default keyframes: MB, CPU | 30 fps, 10 s keyframes (this): MB, CPU |
+|---|---|---|---|
+| every 2 s | 13.7, 0.3% | 27.0, 4.9% | 23.3, 4.9% |
+| every 20 s | 1.2, 0.1% | 27.1, 4.8% | 13.5, 4.7% |
+
+No frame was refused by the writer. A screen that changes all the time already had 30 frames a second and was not
+measured. Most of the remaining size on a still screen is the 10 s keyframes and the encoder sharpening the picture
+toward its 3 Mbit/s target; a longer interval or lower bitrate would shrink it (not tried).
+
+### 2-minute synthetic session, measured on `video.mp4` as recorded
+
+`scripts/m1-session.sh`, commit `f3c21e3`, Cameron's approval TEL-5 #28307. Screen unlocked, idle 58 minutes, AC
+power, no AirPods; Slack, Signal and Messages not running. Video and audio are deleted.
+
+| | value |
+|---|---|
+| requested duration / manifest `video.duration_ms` | 126 s / 126.240 s |
+| video track as presented | 0.000 to 126.240 s, 3806 frames, longest a frame stays up 33 ms |
+| audio track as presented (AVFoundation) | 0.000 to 126.239 s |
+| `ffprobe` stream durations | video 126.240 s; audio 126.059 s from 0.240 s (counts AAC priming and padding) |
+| file size | 2.35 MB (black test window) |
+| frames dropped, audio incidents, event tap incidents | 0, none, none |
+| ledger / pause / typed while paused or under secure input | 25 events / 5.999 s / none |
+| socket lines for the recorder | 0 |
+
+Overlay ring minus visible flash, on the file's own frame times; "within one frame" is at most 34 ms:
+
+| player, overlay | within one frame | min | median | max (ms) |
+|---|---|---|---|---|
+| mpv, raw | 17/22 | -67 | -33 | 0 |
+| mpv, delayed (what the recorder writes) | **22/22** | -33 | 0 | 33 |
+| VLC, raw | 21/22 | -67 | -17 | 0 |
+| VLC, delayed | **22/22** | 0 | 0 | 33 |
+
+Two VLC renders of the delayed overlay were identical. Flash frame time minus ledger time: median 45 ms, 28 to 69 ms.
+The check measures when marks appear. That they also clear on time rests on the 33 ms frame spacing and the synthetic
+playback above.
+
 ## Overlay check method and limits
 
 `scripts/m1-session.sh` puts up the `synth` fixture (a black window over the whole main display that turns white
 while the mouse button is down), records a fixed 2-minute script of synthetic input, then prints `ffprobe` of the
-video, the manifest numbers and `scripts/overlay-check.sh`, and deletes the video. The check resamples to 30 fps and
-renders `overlay.ass`, raw and delayed, in mpv (`--vo=image`, libass) and in VLC (y4m output). Offsets are ring
-frame minus flash frame within one rendering, in 30 fps frames. One session is a sample, not a distribution.
+video, the manifest numbers and `scripts/overlay-check.sh`, and deletes the video. The check renders `overlay.ass`,
+raw and delayed, over `video.mp4` itself, one picture per frame, in mpv (`--vo=image`, libass) and in VLC (y4m
+output). Offsets are the time of the first frame with the ring minus that of the first frame with the flash, within one
+rendering. VLC's output starts one frame short here, so each rendering is lined up with the file by its flash frames,
+and the check fails if they cannot be. One picture per frame shows what a player draws only because it redraws
+subtitles on new frames; `scripts/playback-check.py` is the check of that. One session is a sample, not a distribution.

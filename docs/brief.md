@@ -32,6 +32,12 @@ pos          screen coordinates (plus drag path endpoints)
 target       semantic description of what was acted on (see adapters); nullable
 text         typed text or transcript text where relevant
 source       os | web | ax
+
+only on the types that need them:
+pos_end      mouse.drag: where the drag ended
+duration_ms  mouse.drag, mouse.scroll, key.type: length of the action
+scroll_dx    mouse.scroll: horizontal distance
+scroll_dy    mouse.scroll: vertical distance
 ```
 
 Timing rule: capture one wall-clock anchor at session start, then use the monotonic clock

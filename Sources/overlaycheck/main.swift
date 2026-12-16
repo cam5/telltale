@@ -1,8 +1,17 @@
 // M1 test fixture: reads raw rgb24 frames on stdin (the video, or a player's rendering of it with overlay.ass) and prints,
 // per frame, the share of white pixels (the flash) and, per region, how many ring-coloured pixels are in it.
 // usage: ffmpeg ... -f rawvideo -pix_fmt rgb24 - | overlaycheck W H REGIONS
+//        overlaycheck tracks FILE    "video|audio start end" seconds of each track as presented (edit list applied)
 // REGIONS: one per line, "x y rmin rmax red|orange ax ay". A non-zero (ax, ay) keeps only that half of the annulus.
-import Foundation
+import AVFoundation
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "tracks" {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[2]))
+    for t in try await asset.load(.tracks) {
+        let r = try await t.load(.timeRange)
+        print(t.mediaType == .video ? "video" : "audio", r.start.seconds, r.end.seconds)
+    }
+    exit(0)
+}
 let w = Int(CommandLine.arguments[1])!, h = Int(CommandLine.arguments[2])!
 struct Region { var pixels: [Int] = []; var orange: Bool }
 let regions: [Region] = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).split(separator: "\n").map { line in

@@ -32,7 +32,7 @@ echo "Recording done, the screen is yours. Checking (about 8 minutes, no window,
 {
   cat "$O.log"
   echo "--- ffprobe video.mp4"
-  ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,start_time,duration,nb_frames:format=duration -of compact "$O/video.mp4"
+  ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,start_time,duration,nb_frames:format=duration,size -of compact "$O/video.mp4"
   echo "--- session"
   python3 -I "$HERE/scripts/session-summary.py" "$O" $D "$O.log" "$O.synth.log"
   echo "network: $(grep -vc '^COMMAND' "$O.net") socket lines for the recorder over the run"
