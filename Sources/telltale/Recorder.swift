@@ -19,6 +19,7 @@ let pauseHotkey = "ctrl+opt+cmd+p"
 
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let opt: Options
+    var captures: Bool { opt.screen || opt.mic }   // false: a session with no video.mp4
     let anchor = Anchor()
     let lock = NSLock()
     var raw: [RawEvent] = []                 // main thread only
@@ -57,6 +58,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: start
     func start() async throws {
         try FileManager.default.createDirectory(atPath: opt.out, withIntermediateDirectories: true)
+        guard captures else {
+            lock.withLock { sessionStartNs = nowNs() }
+            warn("recording to \(opt.out); nothing is captured"); return
+        }
         writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: opt.out + "/video.mp4"), fileType: .mp4)
         writer.movieTimeScale = 1000
 
@@ -251,10 +256,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         videoQueue.sync {}      // `finishing` is set: after this nothing else touches the video track
         let early = opt.mic && (aDead || aLastNs == 0 || stopOff - off(aLastNs) > 2000)
         let endNs = sessionEndNs(stopNs: stopNs, audioEndNs: aEndNs, audioEndedEarly: early)
-        if let video { video.close(atNs: endNs) } else { writer.endSession(atSourceTime: CMTime(value: Int64(endNs), timescale: 1_000_000_000)) }
-        vIn?.markAsFinished(); aIn?.markAsFinished()
-        await writer.finishWriting()
-        if writer.status != .completed { throw Err("writer: \(writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")") }
+        if captures {
+            if let video { video.close(atNs: endNs) } else { writer.endSession(atSourceTime: CMTime(value: Int64(endNs), timescale: 1_000_000_000)) }
+            vIn?.markAsFinished(); aIn?.markAsFinished()
+            await writer.finishWriting()
+            if writer.status != .completed { throw Err("writer: \(writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")") }
+        }
 
         let vStart = off(startNs)
         let clock = SessionClock(anchorEpochMs: anchor.epochMs, videoStartMs: vStart)
@@ -271,13 +278,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             anchor: .init(wall_epoch_ms: anchor.epochMs, wall_iso: iso.string(from: Date(timeIntervalSince1970: Double(anchor.epochMs) / 1000)),
                           clock: "mach_absolute_time offsets from this wall-clock read; no other wall-clock reads"),
             display: .init(id: display?.displayID ?? 0, width_pt: vw, height_pt: vh, scale_factor: scale, origin_x: 0, origin_y: 0),
-            video: .init(file: "video.mp4", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((off(endNs) - vStart).rounded()), frames: video?.frames ?? 0, dropped_writer_not_ready: video?.notReady ?? 0),
+            video: .init(file: captures ? "video.mp4" : "", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((off(endNs) - vStart).rounded()), frames: video?.frames ?? 0, dropped_writer_not_ready: video?.notReady ?? 0),
             audio: .init(enabled: opt.mic, codec: "aac", sample_rate: aRate, channels: aChannels, frames_received: aFrames,
                          received_ms: aRate > 0 ? Int(Double(aFrames) / aRate * 1000) : 0, recorded_span_ms: span, last_buffer_offset_ms: lastOff,
                          ended_early: early, buffers_not_accepted: aNotAccepted, incidents: aIncidents),
             pauses: pauses, privacy: .init(redact_text: opt.redact, secure_input_keys_dropped: secureDropped, pause_hotkey: pauseHotkey),
             event_tap_incidents: tapIncidents, ledger_events: ledger.count,
-            files: ["video.mp4", "ledger.jsonl", "overlay.ass", "manifest.json"])
+            files: (captures ? ["video.mp4"] : []) + ["ledger.jsonl", "overlay.ass", "manifest.json"])
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(m).write(to: URL(fileURLWithPath: opt.out + "/manifest.json"))
         warn("done: \(ledger.count) events, \(video?.frames ?? 0) frames, audio ended_early=\(early), incidents=\(aIncidents.count), buffers not accepted=\(aNotAccepted)")

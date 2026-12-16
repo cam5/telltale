@@ -56,7 +56,6 @@ case "record":
     let sources = [SIGINT, SIGTERM].map { s -> DispatchSourceSignal in
         let d = DispatchSource.makeSignalSource(signal: s, queue: .main); d.setEventHandler { requestStop() }; d.resume(); return d
     }
-    _ = sources
     Task {
         do { try await rec.start() } catch { warn("start failed: \(error)"); exit(1) }
         guard let d = o.duration else { return }
@@ -67,6 +66,8 @@ case "record":
         }
     }
     NSApplication.shared.setActivationPolicy(.prohibited)
-    RunLoop.main.run()
+    // The optimised build may free a local after its last use. A freed signal source delivers nothing, and the event
+    // tap does not retain `rec`.
+    withExtendedLifetime((sources, rec)) { RunLoop.main.run() }
 default: print(usage); exit(2)
 }

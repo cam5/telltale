@@ -10,13 +10,15 @@ Status: milestone 1 (core capture), in review. Build with SwiftPM (Command Line 
 ```
 swift build -c release --scratch-path ~/Library/Caches/telltale/build
 scripts/test.sh                                  # unit tests (swift-testing via the CLT framework path)
+python3 -I scripts/test-stop.py                  # release build stops on SIGINT and SIGTERM; captures nothing
 telltale record --out DIR [--duration S] [--redact-text] [--no-mic] [--no-screen]
 telltale overlay DIR [--mouse-delay-ms N] [--out FILE]   # regenerate overlay.ass from ledger.jsonl
 ```
 
 `record` needs Screen Recording, Input Monitoring and Microphone for the app you run it from.
-It starts when the command starts, ends on Ctrl-C or `--duration`, and pauses or resumes with
+It starts when the command starts, ends on Ctrl-C, SIGTERM or `--duration`, and pauses or resumes with
 Control-Option-Command-P. It writes `video.mp4`, `ledger.jsonl`, `overlay.ass` and `manifest.json`.
+With both `--no-screen` and `--no-mic` it captures nothing and writes no `video.mp4`.
 
 - [docs/brief.md](docs/brief.md): goal, bundle format, architecture, milestones, constraints
 - [docs/decisions.md](docs/decisions.md): what was decided, why, and what was rejected
