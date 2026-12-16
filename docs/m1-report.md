@@ -256,7 +256,8 @@ Keyframes are now spaced by time (10 s, at most 300 frames). With the encoder's 
 about one a second at 30 fps, and were over 90% of the file.
 
 Cost, 60 s of 1920x1080 synthetic text in real time on this Mac (AC power, in use), the recorder's H.264 settings,
-no audio; CPU is the writing process plus `VTEncoderXPCService`, percent of one core:
+no audio; CPU is the writing process plus `VTEncoderXPCService`, percent of one core (one run each, with a scratch
+harness around `VideoTrack` that is not in the repo):
 
 | screen changes | M1: MB, CPU | 30 fps, default keyframes: MB, CPU | 30 fps, 10 s keyframes (this): MB, CPU |
 |---|---|---|---|
