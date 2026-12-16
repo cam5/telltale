@@ -30,8 +30,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // writer
     var writer: AVAssetWriter!; var vIn: AVAssetWriterInput?; var aIn: AVAssetWriterInput?
+    var video: VideoTrack?
+    let videoQueue = DispatchQueue(label: "tt.video")
+    var frameTimer: DispatchSourceTimer?
     var sessionStartNs: UInt64?              // host ns of the first video frame (or first audio, if no screen)
-    var frames = 0, notReady = 0
     var stream: SCStream?
     var display: SCDisplay?; var scale = 1.0; var vw = 0, vh = 0
 
@@ -41,6 +43,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     var aNotAccepted = 0                     // mic buffers the writer did not take
     var resumedNs: UInt64 = 0                // a buffer that starts before this was captured during a pause
     var aFirstNs: UInt64 = 0, aLastNs: UInt64 = 0
+    var aEndNs: UInt64 = 0                   // end of the last buffer the AAC track took
     var aIncidents: [AudioIncident] = []
     var aStalled = false, aDead = false
     var watchdog: DispatchSourceTimer?
@@ -67,19 +70,23 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let cfg = SCStreamConfiguration()
             cfg.width = vw; cfg.height = vh; cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
             cfg.showsCursor = true; cfg.queueDepth = 6
-            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: vw, AVVideoHeightKey: vh,
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 3_000_000]])
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: VideoTrack.settings(width: vw, height: vh))
             v.expectsMediaDataInRealTime = true; writer.add(v); vIn = v
+            video = VideoTrack(input: v, writer: writer)
             if opt.mic { try addAudioInput() }
             guard writer.startWriting() else { throw Err("writer: \(writer.error?.localizedDescription ?? "?")") }
             let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: cfg, delegate: self)
-            try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "tt.video"))
+            try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: videoQueue)
             stream = s
             try await s.startCapture()
             // Wait for the first frame so no input event precedes the video timeline.
             for _ in 0..<100 { if lock.withLock({ sessionStartNs != nil }) { break }; try await Task.sleep(nanoseconds: 50_000_000) }
             guard lock.withLock({ sessionStartNs != nil }) else { throw Err("no video frame within 5 s") }
+            frameTimer = repeatingTimer(every: Double(VideoTrack.stepNs) / 1e9, queue: videoQueue) { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); defer { self.lock.unlock() }
+                if !self.finishing { self.video?.tick(nowNs: nowNs()) }
+            }
         } else {
             if opt.mic { try addAudioInput() }
             guard writer.startWriting() else { throw Err("writer: \(writer.error?.localizedDescription ?? "?")") }
@@ -101,7 +108,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // MARK: video
     func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sb.isValid, let v = vIn,
+        guard type == .screen, sb.isValid, let video,
               let att = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let st = att[.status] as? Int, st == SCFrameStatus.complete.rawValue else { return }
         let pts = sb.presentationTimeStamp
@@ -111,7 +118,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             writer.startSession(atSourceTime: pts)
         }
         if paused || finishing { return }
-        if v.isReadyForMoreMediaData, writer.status == .writing { v.append(sb); frames += 1 } else { notReady += 1 }
+        video.add(sb)
     }
     func stream(_ s: SCStream, didStopWithError error: Error) { lock.withLock { tapIncidents.append("video stream stopped: \(error.localizedDescription)") } }
 
@@ -140,7 +147,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             sessionStartNs = ns; writer.startSession(atSourceTime: sb.presentationTimeStamp)
         }
         guard let a = aIn, let start = sessionStartNs, ns >= start, !finishing, !aDead else { return }
-        if !appendAudio(buf, atNs: ns, silent: paused || ns < resumedNs, to: a, writer: writer) { aNotAccepted += 1 }
+        if appendAudio(buf, atNs: ns, silent: paused || ns < resumedNs, to: a, writer: writer) {
+            aEndNs = ns + UInt64(Double(buf.frameLength) / buf.format.sampleRate * 1e9)
+        } else { aNotAccepted += 1 }
     }
     func incident(_ kind: String, _ detail: String) {
         let i = AudioIncident(t_ms: Int(nowOff().rounded()), kind: kind, detail: detail)
@@ -232,14 +241,17 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: stop
     func stop() async throws {
         let stopNs = nowNs(); let stopOff = off(stopNs)
-        watchdog?.cancel()
+        watchdog?.cancel(); frameTimer?.cancel()
         lock.withLock { finishing = true }
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
         if opt.mic { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         try? await stream?.stopCapture()
         if let p = pauseStart { pauses.append(Pause(start_ms: Int(p), end_ms: Int(stopOff))) }
         let startNs = lock.withLock { sessionStartNs } ?? stopNs
-        writer.endSession(atSourceTime: CMTime(value: Int64(stopNs), timescale: 1_000_000_000))
+        videoQueue.sync {}      // `finishing` is set: after this nothing else touches the video track
+        let early = opt.mic && (aDead || aLastNs == 0 || stopOff - off(aLastNs) > 2000)
+        let endNs = sessionEndNs(stopNs: stopNs, audioEndNs: aEndNs, audioEndedEarly: early)
+        if let video { video.close(atNs: endNs) } else { writer.endSession(atSourceTime: CMTime(value: Int64(endNs), timescale: 1_000_000_000)) }
         vIn?.markAsFinished(); aIn?.markAsFinished()
         await writer.finishWriting()
         if writer.status != .completed { throw Err("writer: \(writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")") }
@@ -253,14 +265,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
         let lastOff = aLastNs == 0 ? -1 : Int(off(aLastNs).rounded())
         let span = aLastNs > aFirstNs ? Int(Double(aLastNs - aFirstNs) / 1e6) : 0
-        let early = opt.mic && (aDead || aLastNs == 0 || stopOff - off(aLastNs) > 2000)
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let m = Manifest(
             session_id: URL(fileURLWithPath: opt.out).lastPathComponent, tool: "telltale 0.1 (M1)", os_version: ProcessInfo.processInfo.operatingSystemVersionString,
             anchor: .init(wall_epoch_ms: anchor.epochMs, wall_iso: iso.string(from: Date(timeIntervalSince1970: Double(anchor.epochMs) / 1000)),
                           clock: "mach_absolute_time offsets from this wall-clock read; no other wall-clock reads"),
             display: .init(id: display?.displayID ?? 0, width_pt: vw, height_pt: vh, scale_factor: scale, origin_x: 0, origin_y: 0),
-            video: .init(file: "video.mp4", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((stopOff - vStart).rounded()), frames: frames, dropped_writer_not_ready: notReady),
+            video: .init(file: "video.mp4", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((off(endNs) - vStart).rounded()), frames: video?.frames ?? 0, dropped_writer_not_ready: video?.notReady ?? 0),
             audio: .init(enabled: opt.mic, codec: "aac", sample_rate: aRate, channels: aChannels, frames_received: aFrames,
                          received_ms: aRate > 0 ? Int(Double(aFrames) / aRate * 1000) : 0, recorded_span_ms: span, last_buffer_offset_ms: lastOff,
                          ended_early: early, buffers_not_accepted: aNotAccepted, incidents: aIncidents),
@@ -269,7 +280,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             files: ["video.mp4", "ledger.jsonl", "overlay.ass", "manifest.json"])
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(m).write(to: URL(fileURLWithPath: opt.out + "/manifest.json"))
-        warn("done: \(ledger.count) events, \(frames) frames, audio ended_early=\(early), incidents=\(aIncidents.count), buffers not accepted=\(aNotAccepted)")
+        warn("done: \(ledger.count) events, \(video?.frames ?? 0) frames, audio ended_early=\(early), incidents=\(aIncidents.count), buffers not accepted=\(aNotAccepted)")
     }
 }
 
