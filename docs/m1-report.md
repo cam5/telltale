@@ -37,7 +37,7 @@ one host clock), `ledger.jsonl`, `overlay.ass` and `manifest.json`. `telltale ov
 ## Fixed after review (TEL-2 #27878): measured with no capture
 
 No screen or mic recording was made for this section. The numbers under "Measurements" are from the run before
-these fixes; the next recording replaces them.
+these fixes. Run 5, below, was meant to replace them and did not.
 
 **Pauses moved later audio earlier.** A synthesized tone fed to `AVAssetWriter` with the recorder's settings,
 15 s of timestamps with no buffers from 5 s to 10 s, read back with `ffprobe` and `ffmpeg`:
@@ -157,6 +157,37 @@ Four earlier session runs this day were not usable; the fixes are in this MR.
 - The overlay script died after VLC (wrong build directory, then a failing `kill` under `set -e`); both fixed, and it now also renders in mpv when installed.
 - Still odd: in the final run the fixture script ran about 9 s late after the secure-input step, so the pause and
   resume chords were 0.84 s apart instead of 5 s. The privacy checks above still held. Cause not found.
+
+**Run 5 (second recording, head `317b204`): failed, and recorded the real screen.** The fixture's window never
+showed on the recorded display, where another app was full screen. The synthetic input went to that app, and the video
+held 126 s of the real screen with room audio. Every one of its 3534 frames was bright (luma mean 212 to 217), from
+before the first click. The overlay check was stopped, and the video and every rendered frame deleted; no frame was
+viewed. The likely cause is that the window did not ask to appear over a full-screen app [inferred].
+
+Changed since, and **not yet run against a real window**:
+
+- `synth` uses the accessory activation policy and `canJoinAllSpaces` + `fullScreenAuxiliary`.
+- Before `up` (so before the recorder starts), before every press, move, key and scroll, and five times a second, it
+  requires its window to be on the visible Space and topmost at the target point, and itself to be active. Otherwise
+  it releases a held button and exits, and the session script stops the recorder. Active alone is not enough: the
+  ledger of run 5 shows `synth` active at the start. A test covers the decision, not the AppKit calls.
+- `m1-session.sh` stops on a failed build, and leaves no video or rendered frame however it ends
+  (`scripts/test-session.sh`, stand-ins, no capture: 6 of 6 cases pass).
+
+Recorder numbers from run 5, which do not depend on what was on screen:
+
+| | value |
+|---|---|
+| requested / manifest video duration | 126 s / 126.181 s |
+| `ffprobe` | H.264 1920x1080 126.182 s; AAC 126.059 s, starting at 0.166 s |
+| frames, dropped | 3534, 0 |
+| duration stop, scheduled / fired | 126.000 s / 126.000 s |
+| fixture steps, latest | 0.001 s late |
+| audio | `ended_early` false, `incidents` empty, `buffers_not_accepted` 0 |
+| `event_tap_incidents` | empty |
+| socket lines for the recorder (`lsof -i` every 2 s) | 0 |
+
+The overlay offsets for this session were not measured.
 
 ## Overlay check method and limits
 

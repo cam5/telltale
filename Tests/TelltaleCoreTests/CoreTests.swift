@@ -118,3 +118,11 @@ func merged(_ r: [RawEvent], redact: Bool = false) -> [LedgerEvent] { mergeEvent
     t.cancel()
     #expect(count.withLock { $0 } >= 3)
 }
+
+@Test func fixtureStopsUnlessItsWindowIsWhatIsVisible() {
+    #expect(fixtureBlocked(active: true, onActiveSpace: true, topWindow: 7, ownWindow: 7) == nil)
+    // The failed run: active app, window on another Space.
+    #expect(fixtureBlocked(active: true, onActiveSpace: false, topWindow: 3, ownWindow: 7) != nil)
+    #expect(fixtureBlocked(active: true, onActiveSpace: true, topWindow: 3, ownWindow: 7) != nil)
+    #expect(fixtureBlocked(active: false, onActiveSpace: true, topWindow: 7, ownWindow: 7) != nil)
+}

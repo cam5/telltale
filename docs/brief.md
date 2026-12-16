@@ -75,8 +75,8 @@ recommendation and stop for Cameron's sign-off.
 ## Constraints
 - macOS only for now. Keep platform code behind an interface, but do not build for other
   platforms.
-- Licence Apache-2.0; dependencies must be compatible. No source-available or
-  commercial-licence dependencies.
+- Licence Apache-2.0; for dependencies see `docs/decisions.md`, "Open-source dependencies are fine, copyleft
+  included" (2026-12-15). No source-available or commercial-licence dependencies.
 - Fully local. No network calls at record or process time.
 - Privacy: recording only between explicit start and stop; a pause hotkey; never log
   keystrokes while macOS secure input is active; a redaction pass option for typed text.

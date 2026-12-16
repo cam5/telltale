@@ -3,6 +3,8 @@
 // scrolls, typing, a shortcut, a pause, a stretch under secure input). Synthetic text only.
 // The window must cover the screen for as long as the recorder runs, so the session script drives it through files in
 // <control-dir>: synth writes `up` once the window shows, starts the script when `go` appears, and exits on `stop`.
+// Before `up`, before every press, move, key and scroll, and five times a second, the window must be what is visible
+// (`fixtureBlocked`). If not, synth releases a held button and exits 1; the session script then stops the recorder.
 // usage: synth <truth.jsonl> <control-dir> [seconds=120]
 import AppKit
 import Carbon.HIToolbox
@@ -28,19 +30,40 @@ final class Flash: NSView {
 }
 final class Win: NSWindow { override var canBecomeKey: Bool { true } }
 
-let app = NSApplication.shared; app.setActivationPolicy(.regular)
+let app = NSApplication.shared; app.setActivationPolicy(.accessory)
 let scr = NSScreen.screens[0].frame   // the primary display, the one the recorder records (`main` is the one with focus)
 let win = Win(contentRect: scr, styleMask: .borderless, backing: .buffered, defer: false)
 let view = Flash(frame: scr); view.wantsLayer = true; view.white = false
 win.contentView = view; win.level = .screenSaver; win.backgroundColor = .black
+// Show on whichever Space is visible, including over a full-screen app.
+win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 win.makeKeyAndOrderFront(nil); win.makeFirstResponder(view); app.activate(ignoringOtherApps: true)
 
 // Another app can take focus during a run (it did in the first test), and an inactive window gets no mouse events:
 // a global monitor (sees events sent to other apps) flips the flash too.
 NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in view.white = e.type == .leftMouseDown; if e.type == .leftMouseDown { downs += 1 } }
 let H = scr.height   // CG coordinates: origin top-left, points
+/// Main thread only. `p` is in CG coordinates.
+func blocked(at p: CGPoint) -> String? {
+    fixtureBlocked(active: app.isActive, onActiveSpace: win.isOnActiveSpace,
+                   topWindow: NSWindow.windowNumber(at: NSPoint(x: p.x, y: H - p.y), belowWindowWithWindowNumber: 0),
+                   ownWindow: win.windowNumber)
+}
+let centre = CGPoint(x: scr.width / 2, y: H / 2)
+var held: CGPoint?   // where the left button is down
+func abort(_ why: String) -> Never {
+    if let p = held { CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
+    FileHandle.standardError.write("synth: stopped, \(why)\n".data(using: .utf8)!); exit(1)
+}
 func post(_ e: CGEvent?, _ what: String, _ x: Double = 0, _ y: Double = 0) {
     guard let e else { return }
+    // Releases always go through, so nothing stays held down.
+    if e.type != .leftMouseUp && e.type != .keyUp {
+        let pointer = e.type == .leftMouseDown || e.type == .leftMouseDragged
+        if let why = DispatchQueue.main.sync(execute: { blocked(at: pointer ? e.location : centre) }) { abort(why) }
+    }
+    if e.type == .leftMouseDown || e.type == .leftMouseDragged { held = e.location }
+    if e.type == .leftMouseUp { held = nil }
     truth += "{\"mach_ns\":\(ns()),\"what\":\"\(what)\",\"x\":\(Int(x)),\"y\":\(Int(y))}\n"
     e.post(tap: .cghidEventTap)
 }
@@ -112,8 +135,12 @@ func start() {
 var started = false
 let began = ns()
 let poll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+    if there("up"), !there("stop"), let why = blocked(at: centre) { abort(why) }
     if !started && there("go") { started = true; start() }
     if there("stop") || Double(ns() - began) / 1e9 > total + 120 { finish() }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { FileManager.default.createFile(atPath: ctl + "/up", contents: nil) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+    if let why = blocked(at: centre) { abort(why) }   // no `up`, so nothing is recorded
+    FileManager.default.createFile(atPath: ctl + "/up", contents: nil)
+}
 app.run()
