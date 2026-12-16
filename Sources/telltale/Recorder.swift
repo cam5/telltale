@@ -13,6 +13,7 @@ struct Options {
     var redact = false
     var mic = true
     var screen = true
+    var input: AudioInputDevice?            // chosen with --input; nil records the system default
 }
 
 let pauseHotkey = "ctrl+opt+cmd+p"
@@ -49,6 +50,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     var aEndNs: UInt64 = 0                   // end of the last buffer the AAC track took
     var aIncidents: [AudioIncident] = []
     var aStalled = false, aDead = false
+    var aInput: AudioInputDevice?            // the input recorded, for the manifest
+    var inputUnit: AUAudioUnit?              // set with a chosen input only: says which device the engine is on
     var watchdog: DispatchSourceTimer?
     var durationTimer: DispatchSourceTimer?
 
@@ -59,6 +62,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // MARK: start
     func start() async throws {
+        if opt.mic { try selectInput() }         // first: a device that cannot be used stops here, with nothing written
         try FileManager.default.createDirectory(atPath: opt.out, withIntermediateDirectories: true)
         guard captures else {
             lock.withLock { sessionStartNs = nowNs() }
@@ -133,22 +137,64 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ s: SCStream, didStopWithError error: Error) { lock.withLock { tapIncidents.append("video stream stopped: \(error.localizedDescription)") } }
 
     // MARK: audio
+    func selectInput() throws {
+        guard let chosen = opt.input else { aInput = audioInputs().first(where: \.isDefault); return }
+        let unit = engine.inputNode.auAudioUnit
+        try unit.setDeviceID(chosen.id)
+        inputUnit = unit; aInput = chosen
+    }
+    /// The format to tap. After a device is set, the engine's output format still has the previous device's rate, and a
+    /// tap with that rate fails; the input format is the device's own.
+    func micFormat() -> AVAudioFormat {
+        opt.input == nil ? engine.inputNode.outputFormat(forBus: 0) : engine.inputNode.inputFormat(forBus: 0)
+    }
     func addAudioInput() throws {
-        let f = engine.inputNode.outputFormat(forBus: 0)
+        let f = micFormat()
         guard f.sampleRate > 0, f.channelCount > 0 else { throw Err("no audio input device") }
         aRate = f.sampleRate; aChannels = Int(min(f.channelCount, 2))
         let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: aRate, AVNumberOfChannelsKey: aChannels, AVEncoderBitRateKey: 64_000 * aChannels])
         a.expectsMediaDataInRealTime = true; writer.add(a); aIn = a
     }
+    func installTap() {
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat()) { [weak self] buf, t in self?.audioBuffer(buf, t) }
+    }
     func startAudio() throws {
-        let f = engine.inputNode.outputFormat(forBus: 0)
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: f) { [weak self] buf, t in self?.audioBuffer(buf, t) }
+        guard keepChosenInput() else { return }      // it can go while the screen capture starts
+        engine.inputNode.removeTap(onBus: 0)         // putting the engine back on the chosen input installs one
+        installTap()
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.configChanged() }
         try engine.start()
     }
+    /// With a chosen input: ends the audio if the device is gone, and puts the engine back on it if the engine moved.
+    /// false = there is no audio to go on with.
+    func keepChosenInput() -> Bool {
+        guard !lock.withLock({ aDead }) else { return false }
+        guard let chosen = opt.input, let unit = inputUnit else { return true }
+        switch chosenInput(chosen, engineDevice: unit.deviceID, connected: audioInputs()) {
+        case .inUse: return true
+        case .lost: loseInput("\(chosen.name) (\(chosen.uid)) is gone; audio ends here"); return false
+        case .moved:
+            engine.stop(); engine.inputNode.removeTap(onBus: 0)
+            do { try unit.setDeviceID(chosen.id) } catch { loseInput("cannot go back to \(chosen.name): \(error); audio ends here"); return false }
+            let f = micFormat()
+            guard f.sampleRate == aRate, Int(min(f.channelCount, 2)) == aChannels else {
+                lock.withLock { aDead = true }; incident("format_changed", "input format differs from the AAC track; audio ends here"); return false
+            }
+            installTap()
+            do { try engine.start(); incident("restarted", "engine put back on \(chosen.name)") } catch { incident("restart_failed", "\(error)") }
+            return true
+        }
+    }
+    func loseInput(_ detail: String) {
+        lock.withLock { aDead = true }
+        engine.stop(); engine.inputNode.removeTap(onBus: 0)
+        incident("device_lost", detail)
+    }
     func audioBuffer(_ buf: AVAudioPCMBuffer, _ t: AVAudioTime) {
         let ns = machToNs(t.hostTime)
+        // Until the watchdog puts the engine back, a buffer from any other device is written as silence.
+        let otherMic = inputUnit.map { $0.deviceID != opt.input?.id } ?? false
         lock.lock(); defer { lock.unlock() }
         if aFirstNs == 0 { aFirstNs = ns }
         aLastNs = ns; aFrames += Int64(buf.frameLength)
@@ -157,7 +203,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             sessionStartNs = ns; writer.startSession(atSourceTime: sb.presentationTimeStamp)
         }
         guard let a = aIn, let start = sessionStartNs, ns >= start, !finishing, !aDead else { return }
-        if appendAudio(buf, atNs: ns, silent: paused || ns < resumedNs, to: a, writer: writer) {
+        if appendAudio(buf, atNs: ns, silent: paused || ns < resumedNs || otherMic, to: a, writer: writer) {
             aEndNs = ns + UInt64(Double(buf.frameLength) / buf.format.sampleRate * 1e9)
         } else { aNotAccepted += 1 }
     }
@@ -168,8 +214,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     /// AVAudioEngine stops itself when the input device list or format changes (for example AirPods connecting).
     func configChanged() {
-        let f = engine.inputNode.outputFormat(forBus: 0)
-        incident("config_change", "engine running=\(engine.isRunning) input \(f.sampleRate) Hz \(f.channelCount) ch (recording \(aRate) Hz \(aChannels) ch)")
+        if opt.input != nil, finishing || !keepChosenInput() { return }
+        let f = micFormat()
+        // Setting a device posts this once as the engine starts. With a chosen input, a running engine on the right device
+        // in the same format has had nothing happen to its audio.
+        if opt.input != nil, engine.isRunning, f.sampleRate == aRate, Int(min(f.channelCount, 2)) == aChannels { return }
+        let now = opt.input == nil ? audioInputs().first(where: \.isDefault).map { ", default input \($0.name)" } ?? "" : ""
+        incident("config_change", "engine running=\(engine.isRunning) input \(f.sampleRate) Hz \(f.channelCount) ch (recording \(aRate) Hz \(aChannels) ch)\(now)")
         guard !finishing else { return }
         if f.sampleRate != aRate || Int(min(f.channelCount, 2)) != aChannels {
             lock.withLock { aDead = true }; incident("format_changed", "input format differs from the AAC track; audio ends here")
@@ -178,9 +229,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if !engine.isRunning { do { try engine.start(); incident("restarted", "engine restarted after configuration change") } catch { incident("restart_failed", "\(error)") } }
     }
     func checkAudio() {
-        guard opt.mic, !paused, !finishing else { return }
-        let (last, dead) = lock.withLock { (aLastNs == 0 ? aFirstNs : aLastNs, aDead) }
-        guard !dead else { return }
+        guard opt.mic, !finishing, keepChosenInput(), !paused else { return }   // a device can go during a pause
+        let last = lock.withLock { aLastNs == 0 ? aFirstNs : aLastNs }
         let silentMs = last == 0 ? nowOff() : (nowOff() - off(last))
         if !engine.isRunning && !aStalled { aStalled = true; incident("engine_stopped", "engine not running, last buffer \(Int(silentMs)) ms ago")
             if (try? engine.start()) != nil { incident("restarted", "engine restarted by watchdog") } }
@@ -260,7 +310,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         watchdog?.cancel(); frameTimer?.cancel()
         lock.withLock { finishing = true }
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
-        if opt.mic { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+        if opt.mic, inputUnit == nil || !lock.withLock({ aDead }) { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
         try? await stream?.stopCapture()
         if let p = pauseStart { pauses.append(Pause(start_ms: Int(p), end_ms: Int(stopOff))) }
         let startNs = lock.withLock { sessionStartNs } ?? stopNs
@@ -297,7 +347,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             video: .init(file: captures ? "video.mp4" : "", width: vw, height: vh, start_offset_ms: vStart, duration_ms: Int((off(endNs) - vStart).rounded()), frames: video?.frames ?? 0, dropped_writer_not_ready: video?.notReady ?? 0),
             audio: .init(enabled: opt.mic, codec: "aac", sample_rate: aRate, channels: aChannels, frames_received: aFrames,
                          received_ms: aRate > 0 ? Int(Double(aFrames) / aRate * 1000) : 0, recorded_span_ms: span, last_buffer_offset_ms: lastOff,
-                         ended_early: early, buffers_not_accepted: aNotAccepted, incidents: aIncidents),
+                         ended_early: early, buffers_not_accepted: aNotAccepted, incidents: aIncidents,
+                         input: aInput.map { .init(uid: $0.uid, name: $0.name, selection: opt.input == nil ? "default" : "chosen") }),
             pauses: pauses, privacy: .init(redact_text: opt.redact, secure_input_keys_dropped: secureDropped, pause_hotkey: pauseHotkey),
             event_tap_incidents: tapIncidents, ledger_events: ledger.count,
             files: (captures ? ["video.mp4"] : []) + ["ledger.jsonl", "overlay.ass", "manifest.json"])
