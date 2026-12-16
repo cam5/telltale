@@ -17,7 +17,7 @@ func there(_ name: String) -> Bool { FileManager.default.fileExists(atPath: ctl 
 var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb)
 func ns() -> UInt64 { mach_absolute_time() &* UInt64(tb.numer) / UInt64(tb.denom) }
 var truth = ""
-var downs = 0   // mouse-downs the fixture itself saw (local plus global), reported to stderr at exit
+var downs = 0   // mouse-downs the fixture's own window received, reported to stderr at exit
 
 final class Flash: NSView {
     var white = false { didSet { layer?.backgroundColor = (white ? NSColor.white : NSColor.black).cgColor } }
@@ -38,10 +38,6 @@ win.contentView = view; win.level = .screenSaver; win.backgroundColor = .black
 // Show on whichever Space is visible, including over a full-screen app.
 win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 win.makeKeyAndOrderFront(nil); win.makeFirstResponder(view); app.activate(ignoringOtherApps: true)
-
-// Another app can take focus during a run (it did in the first test), and an inactive window gets no mouse events:
-// a global monitor (sees events sent to other apps) flips the flash too.
-NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { e in view.white = e.type == .leftMouseDown; if e.type == .leftMouseDown { downs += 1 } }
 let H = scr.height   // CG coordinates: origin top-left, points
 /// Main thread only. `p` is in CG coordinates.
 func blocked(at p: CGPoint) -> String? {
@@ -55,6 +51,8 @@ func abort(_ why: String) -> Never {
     if let p = held { CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
     FileHandle.standardError.write("synth: stopped, \(why)\n".data(using: .utf8)!); exit(1)
 }
+// A global monitor only sees events sent to other apps, so a press it sees missed this window: stop at once.
+NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { _ in abort("a mouse press reached another app") }
 func post(_ e: CGEvent?, _ what: String, _ x: Double = 0, _ y: Double = 0) {
     guard let e else { return }
     // Releases always go through, so nothing stays held down.

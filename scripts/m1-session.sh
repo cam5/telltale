@@ -4,7 +4,7 @@
 # Accessibility and Microphone for the terminal app. Output stays outside the repo.
 # usage: scripts/m1-session.sh [OUT_DIR]   (default ~/Library/Caches/telltale/m1/session-synth)
 set -e
-HERE=$(cd "$(dirname "$0")/.." && pwd); C=$HOME/Library/Caches/telltale; O=${1:-$C/m1/session-synth}; D=126
+HERE=$(cd "$(dirname "$0")/.." && pwd); C=$HOME/Library/Caches/telltale; O=${1:-$C/m1/session-synth}; D=126; W=$(dirname "$O")/overlay-work
 export TELLTALE_BUILD=${TELLTALE_BUILD:-$C/build}
 BUILD=$(swift build -c release --scratch-path "$TELLTALE_BUILD" --package-path "$HERE" 2>&1) || { echo "$BUILD" | tail -20 >&2; echo "build failed; nothing recorded" >&2; exit 1; }
 command -v mpv >/dev/null && [ -x "${VLC:-/Applications/VLC.app/Contents/MacOS/VLC}" ] || { echo "mpv and VLC are needed; nothing recorded" >&2; exit 1; }
@@ -14,7 +14,7 @@ S=$!
 # Whatever ends this script, stop the recorder before the fixture window goes: it must never record the real screen.
 cleanup() { [ -n "$R" ] && kill -INT $R 2>/dev/null && wait $R 2>/dev/null; touch "$O.ctl/stop"; wait $S 2>/dev/null || true; }
 # However the script ends, during the recording or the checks, no video, audio or rendered frame is left.
-discard() { rm -f "$O/video.mp4"; rm -rf "$C/m1/overlay-work"; }
+discard() { rm -f "$O/video.mp4"; rm -rf "$W"; }
 trap 'cleanup; discard' EXIT; trap 'exit 1' INT TERM HUP
 i=0; until [ -e "$O.ctl/up" ]; do i=$((i + 1)); [ $i -lt 100 ] && kill -0 $S 2>/dev/null || { cat "$O.synth.log" >&2; echo "fixture window did not show; nothing recorded" >&2; exit 1; }; sleep 0.1; done
 "$B/telltale" record --out "$O" --duration $D 2> "$O.log" &
@@ -38,7 +38,7 @@ echo "Recording done, the screen is yours. Checking (about 8 minutes, no window,
   echo "network: $(grep -vc '^COMMAND' "$O.net") socket lines for the recorder over the run"
 } 2>&1 | tee "$O.results.txt"
 echo "--- overlay" | tee -a "$O.results.txt"
-"$HERE/scripts/overlay-check.sh" "$O" "$C/m1/overlay-work" > "$O.overlay.txt" 2>&1 || { cat "$O.overlay.txt"; echo "overlay check failed" >&2; exit 1; }
+"$HERE/scripts/overlay-check.sh" "$O" "$W" > "$O.overlay.txt" 2>&1 || { cat "$O.overlay.txt"; echo "overlay check failed" >&2; exit 1; }
 tee -a "$O.results.txt" < "$O.overlay.txt"
 rm -rf "$O.ctl" "$O.overlay.txt"
 echo "video deleted; numbers in $O.results.txt"
