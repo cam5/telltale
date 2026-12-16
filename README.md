@@ -19,7 +19,7 @@ It starts when the command starts, ends on Ctrl-C or `--duration`, and pauses or
 Control-Option-Command-P. It writes `video.mp4`, `ledger.jsonl`, `overlay.ass` and `manifest.json`.
 
 With Accessibility granted too, each click and drag carries a `target` read from the element under the pointer at the
-press: `{"role","title","app","window"}` (the shape is not settled yet, TEL-6). A field's content is never read. Static
+press: `{"role","title","app","window"}`. A field's content is never read. Static
 text is: it is its own title, unless `--redact-text`. `target` is null when the app does not answer within 0.5 s.
 
 `scripts/target-session.sh` checks targets on Calculator with synthetic input. `axprobe` (built with the package) times

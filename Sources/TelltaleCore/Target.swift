@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a click or drag acted on. The shape is a proposal until Cameron decides (TEL-6); only this type and
+/// What a click or drag acted on. The ledger shape is settled (docs/decisions.md); only this type and
 /// `LedgerEvent.target` know it.
 public struct Target: Codable, Equatable, Sendable {
     public var role: String          // AX role, for example AXButton; AXSecureTextField for a password field
