@@ -27,6 +27,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     var secureDropped = 0
     var tapIncidents: [String] = []
     var tap: CFMachPort?
+    var targets: TargetReader?               // nil without Accessibility, or with --no-screen
+    var tapDownMaxMs = 0.0                   // longest the tap callback took for a mouse-down
 
     // writer
     var writer: AVAssetWriter!; var vIn: AVAssetWriterInput?; var aIn: AVAssetWriterInput?
@@ -94,6 +96,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if opt.mic { try startAudio() }
         guard opt.screen else { watchdog = repeatingTimer(every: 1, queue: .main) { [weak self] in self?.checkAudio() }
             warn("audio-only recording to \(opt.out); no input is recorded"); return }
+        if AXIsProcessTrusted() {
+            targets = TargetReader(now: { nowNs() }, lookup: systemTargetLookup(redact: opt.redact))
+        } else { warn("targets: Accessibility is not granted to this app; clicks and drags will have target null") }
         try startTap()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             guard let self, !self.paused, !self.finishing, let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
@@ -214,7 +219,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         var e = RawEvent(kind: .down, t: t)
         e.x = ev.location.x; e.y = ev.location.y
         switch type {
-        case .leftMouseDown: e.kind = .down; e.clickState = Int(ev.getIntegerValueField(.mouseEventClickState))
+        case .leftMouseDown:
+            e.kind = .down; e.clickState = Int(ev.getIntegerValueField(.mouseEventClickState))
+            // Read at the press: most controls act on the release, so the element is still there. Queued, not waited for.
+            let began = nowNs()
+            targets?.read(id: raw.count, x: e.x, y: e.y, eventNs: ev.timestamp)
+            tapDownMaxMs = max(tapDownMaxMs, Double(nowNs() - began) / 1e6)
         case .leftMouseUp: e.kind = .up; e.clickState = Int(ev.getIntegerValueField(.mouseEventClickState))
         case .leftMouseDragged: e.kind = .drag
         case .scrollWheel:
@@ -235,6 +245,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock(); paused.toggle(); let p = paused
         if !p { resumedNs = anchor.ns + UInt64(max(0, t) * 1e6) }
         lock.unlock()
+        targets?.setPaused(p)
         if p { pauseStart = t; warn("paused") } else { pauses.append(Pause(start_ms: Int(pauseStart ?? t), end_ms: Int(t))); pauseStart = nil; warn("resumed") }
     }
 
@@ -256,6 +267,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         await writer.finishWriting()
         if writer.status != .completed { throw Err("writer: \(writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")") }
 
+        if let targets {
+            let r = targets.finish()
+            for (i, t) in r.targets { raw[i].target = t }
+            warn(targetSummary(r.timings, unanswered: r.unanswered, tapMaxMs: tapDownMaxMs))
+        }
         let vStart = off(startNs)
         let clock = SessionClock(anchorEpochMs: anchor.epochMs, videoStartMs: vStart)
         let ledger = mergeEvents(raw.sorted { $0.t < $1.t }, clock: clock, redact: opt.redact)
@@ -267,7 +283,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let span = aLastNs > aFirstNs ? Int(Double(aLastNs - aFirstNs) / 1e6) : 0
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let m = Manifest(
-            session_id: URL(fileURLWithPath: opt.out).lastPathComponent, tool: "telltale 0.1 (M1)", os_version: ProcessInfo.processInfo.operatingSystemVersionString,
+            session_id: URL(fileURLWithPath: opt.out).lastPathComponent, tool: "telltale 0.1", os_version: ProcessInfo.processInfo.operatingSystemVersionString,
             anchor: .init(wall_epoch_ms: anchor.epochMs, wall_iso: iso.string(from: Date(timeIntervalSince1970: Double(anchor.epochMs) / 1000)),
                           clock: "mach_absolute_time offsets from this wall-clock read; no other wall-clock reads"),
             display: .init(id: display?.displayID ?? 0, width_pt: vw, height_pt: vh, scale_factor: scale, origin_x: 0, origin_y: 0),

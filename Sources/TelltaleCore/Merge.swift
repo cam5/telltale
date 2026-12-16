@@ -59,12 +59,13 @@ public func mergeEvents(_ raw: [RawEvent], clock: SessionClock, redact: Bool) ->
             let (e, v) = stamp(d.t)
             if dragged {
                 out.append(LedgerEvent(t_epoch_ms: e, t_video_ms: v, type: "mouse.drag", pos: pt(d.x, d.y), pos_end: pt(ev.x, ev.y),
-                                       duration_ms: Int((ev.t - d.t).rounded())))
+                                       duration_ms: Int((ev.t - d.t).rounded()), target: d.target))
             } else if d.clickState >= 2, let i = lastClickIdx, d.t - lastClickT <= 1000 {
                 // second click of a pair: replace the first click with one double-click at the first click's time.
                 out[i].type = "mouse.doubleclick"; lastClickIdx = nil
+                out[i].target = out[i].target ?? d.target
             } else {
-                out.append(LedgerEvent(t_epoch_ms: e, t_video_ms: v, type: "mouse.click", pos: pt(d.x, d.y)))
+                out.append(LedgerEvent(t_epoch_ms: e, t_video_ms: v, type: "mouse.click", pos: pt(d.x, d.y), target: d.target))
                 lastClickIdx = out.count - 1; lastClickT = d.t
             }
         case .scroll:

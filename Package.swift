@@ -13,6 +13,10 @@ let package = Package(
         // Test fixtures for the M1 overlay check; not part of the product.
         .executableTarget(name: "synth", dependencies: ["TelltaleCore"]),
         .executableTarget(name: "overlaycheck"),
+        // Times the accessibility reads against an unseen window of its own; not part of the product.
+        .executableTarget(name: "axprobe", dependencies: ["TelltaleCore"]),
+        // Drives Calculator for the target test session; not part of the product.
+        .executableTarget(name: "axsession", dependencies: ["TelltaleCore"]),
         .testTarget(name: "TelltaleCoreTests", dependencies: ["TelltaleCore"]),
     ],
     swiftLanguageModes: [.v5]

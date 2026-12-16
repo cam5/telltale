@@ -17,6 +17,7 @@ public struct RawEvent: Sendable {
     public var keyCode = -1
     public var chars = ""           // key: characters; focus: app name
     public var mods: Mods = []
+    public var target: Target?      // down: filled after the fact by the recorder's TargetReader
     public init(kind: Kind, t: Double) { self.kind = kind; self.t = t }
 }
 
@@ -34,17 +35,17 @@ public struct LedgerEvent: Codable, Equatable, Sendable {
     public var duration_ms: Int?
     public var scroll_dx: Int?
     public var scroll_dy: Int?
-    public var target: String?   // M1: always null (adapters fill it later)
+    public var target: Target?   // clicks and drags; null when nothing answered, and on other types
     public var text: String?
     public var source = "os"
 
     enum CodingKeys: String, CodingKey { case t_epoch_ms, t_video_ms, type, pos, pos_end, duration_ms, scroll_dx, scroll_dy, target, text, source }
 
     public init(t_epoch_ms: Int64, t_video_ms: Int, type: String, pos: Point? = nil, pos_end: Point? = nil,
-                duration_ms: Int? = nil, scroll_dx: Int? = nil, scroll_dy: Int? = nil, text: String? = nil) {
+                duration_ms: Int? = nil, scroll_dx: Int? = nil, scroll_dy: Int? = nil, target: Target? = nil, text: String? = nil) {
         self.t_epoch_ms = t_epoch_ms; self.t_video_ms = t_video_ms; self.type = type; self.pos = pos
         self.pos_end = pos_end; self.duration_ms = duration_ms; self.scroll_dx = scroll_dx; self.scroll_dy = scroll_dy
-        self.text = text
+        self.target = target; self.text = text
     }
 
     public func encode(to e: Encoder) throws {
@@ -54,7 +55,7 @@ public struct LedgerEvent: Codable, Equatable, Sendable {
         if let pos { try c.encode(pos, forKey: .pos) } else { try c.encodeNil(forKey: .pos) }
         try c.encodeIfPresent(pos_end, forKey: .pos_end); try c.encodeIfPresent(duration_ms, forKey: .duration_ms)
         try c.encodeIfPresent(scroll_dx, forKey: .scroll_dx); try c.encodeIfPresent(scroll_dy, forKey: .scroll_dy)
-        try c.encodeNil(forKey: .target)
+        if let target { try c.encode(target, forKey: .target) } else { try c.encodeNil(forKey: .target) }
         if let text { try c.encode(text, forKey: .text) } else { try c.encodeNil(forKey: .text) }
         try c.encode(source, forKey: .source)
     }
