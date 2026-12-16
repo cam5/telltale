@@ -2,7 +2,7 @@ import Foundation
 
 public struct AudioIncident: Codable, Equatable, Sendable {
     public var t_ms: Int          // offset from the anchor
-    public var kind: String       // config_change | engine_stopped | stall | format_changed | restart_failed
+    public var kind: String       // config_change | engine_stopped | stall | format_changed | restarted | restart_failed | device_lost
     public var detail: String
     public init(t_ms: Int, kind: String, detail: String) { self.t_ms = t_ms; self.kind = kind; self.detail = detail }
 }
@@ -23,6 +23,11 @@ public struct Manifest: Codable, Sendable {
         public var ended_early: Bool                                       // no audio for the final seconds of the session
         public var buffers_not_accepted: Int                                // mic buffers the writer did not take
         public var incidents: [AudioIncident]
+        public var input: Input?                                            // nil with --no-mic
+    }
+    public struct Input: Codable, Sendable {
+        public var uid: String; public var name: String
+        public var selection: String                                        // chosen (--input) | default, as at the start
     }
     public struct Privacy: Codable, Sendable { public var redact_text: Bool; public var secure_input_keys_dropped: Int; public var pause_hotkey: String }
     public var format_version = 1

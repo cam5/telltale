@@ -3,7 +3,8 @@ import AppKit
 import TelltaleCore
 
 let usage = """
-usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--no-mic] [--no-screen]
+usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input UID-OR-NAME | --no-mic] [--no-screen]
+       telltale devices            list the audio inputs: UID and name, * marks the system default
        telltale overlay DIR [--mouse-delay-ms N] [--out FILE]
                                    regenerate DIR/overlay.ass (or FILE) from DIR/ledger.jsonl
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
@@ -13,6 +14,9 @@ guard let cmd = args.first else { print(usage); exit(2) }
 args.removeFirst()
 
 switch cmd {
+case "devices":
+    guard args.isEmpty else { print(usage); exit(2) }
+    for d in audioInputs() { print("\(d.isDefault ? "*" : " ") \(d.uid)\t\(d.name)") }
 case "overlay":
     guard let dir = args.first else { print(usage); exit(2) }
     var delay = mouseDrawDelayMs, out = dir + "/overlay.ass"
@@ -33,6 +37,7 @@ case "overlay":
     try makeASS(ev, width: v["width"] as! Int, height: v["height"] as! Int, mouseDelayMs: delay).write(toFile: out, atomically: true, encoding: .utf8)
 case "record":
     var o = Options()
+    var wanted: String?
     var i = 0
     while i < args.count {
         switch args[i] {
@@ -40,12 +45,14 @@ case "record":
         case "--duration": i += 1; o.duration = Double(args[i])
         case "--redact-text": o.redact = true
         case "--no-mic": o.mic = false
+        case "--input": i += 1; guard i < args.count else { print(usage); exit(2) }; wanted = args[i]
         case "--no-screen": o.screen = false
         default: print(usage); exit(2)
         }
         i += 1
     }
     guard !o.out.isEmpty else { print(usage); exit(2) }
+    do { o.input = try chooseInput(wanted, mic: o.mic, from: wanted == nil ? [] : audioInputs()) } catch { warn("\(error)"); exit(2) }
     let rec = Recorder(o)
     var stopping = false
     func requestStop() {
