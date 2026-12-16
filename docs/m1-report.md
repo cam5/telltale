@@ -1,9 +1,11 @@
 # M1 report: core capture produces a valid bundle
 
-Status: measured on 2026-12-15 with Cameron's go-ahead (TEL-2 #27866). Task: TEL-2. Machine: MacBook Pro 13" M1
-2020 (MacBookPro17,1), 8 GB, macOS 26.5.2, Swift 6.3.3 (CLT). Apps open during the runs: Chromium, Terminal,
-Docket, Finder, iA Writer, Calendar, System Settings, Slack, Signal, Messages (not closed; Cameron's own
-session). AirPods out. Synthetic input and ambient mic only; no recording is in the repo.
+Status: measured on 2026-12-15, the third recording (TEL-2 #28173, #28177), at commit `1c10df4`. Task: TEL-2. Machine: MacBook Pro 13" M1
+2020 (MacBookPro17,1), 8 GB, macOS 26.5.2 (25F84), Swift 6.3.3 (CLT), AC power, screen unlocked and held awake
+(`caffeinate -di`; Amphetamine was also running). Two external 1920x1080 displays; the recorder records the main one.
+Mic: the default input, a Logitech C930e webcam. AirPods absent. Apps open: Chromium, Terminal, Docket, Finder (front),
+iA Writer, Calendar, System Settings. Slack, Signal and Messages not running. Nobody touched an input device for the
+five minutes before the run (292 s idle). Synthetic input and room sound only; no recording is in the repo, and the video is deleted.
 
 ## What M1 is
 
@@ -36,8 +38,7 @@ one host clock), `ledger.jsonl`, `overlay.ass` and `manifest.json`. `telltale ov
 
 ## Fixed after review (TEL-2 #27878): measured with no capture
 
-No screen or mic recording was made for this section. The numbers under "Measurements" are from the run before
-these fixes. Run 5, below, was meant to replace them and did not.
+No screen or mic recording was made for this section. The final recording, under "Measurements", was made after these fixes.
 
 **Pauses moved later audio earlier.** A synthesized tone fed to `AVAssetWriter` with the recorder's settings,
 15 s of timestamps with no buffers from 5 s to 10 s, read back with `ffprobe` and `ffmpeg`:
@@ -63,7 +64,7 @@ still leaves a hole and moves later audio earlier; both show in the manifest. A 
 `asyncAfter` and `Task.sleep` with a `beginActivity(.userInitiatedAllowingIdleSystemSleep, .latencyCritical)`
 assertion, the usual opt-out from App Nap, were as late as without it, so App Nap is not what delayed them.
 The default leeway is about 10% of the delay, and the system batches wakeups inside it: the 92.5 s and 97.5 s
-steps fired together at 101.75 s. That is the 0.84 s pause (posted event times of the last run put every step
+steps fired together at 101.75 s. That is the 0.84 s pause (posted event times of the first recording put every step
 10% late). The recorder and the fixture now use exact timers, and both log scheduled against fired time.
 The 133.67 s video is this 126 s sleep firing late, less the 2.79 s before the first frame [inferred].
 
@@ -91,12 +92,81 @@ after each of 13 marks, two runs gave identical per-frame output, raw and delaye
 This checks the tool and the players' subtitle timing, not the recorder. 33 ms becomes 3 or 4 centiseconds in
 ASS, so about one mark in ten may not move a frame [inferred: rounding].
 
-**Screen capture in the last run.** The fixture window closed when its script ended (120 s) and the recorder
+**Screen capture in the first recording.** The fixture window closed when its script ended (120 s) and the recorder
 ran until about 133 s, so the video's last seconds, like its first second or two, showed the real screen
 [inferred: script timing]. That video is deleted. The fixture window now goes up before recording starts and
 closes after the recorder exits.
 
 ## Measurements
+
+### 2-minute synthetic session (final recording, `scripts/m1-session.sh`)
+
+| | value |
+|---|---|
+| requested duration / manifest `video.duration_ms` | 126 s / 126.145 s |
+| duration stop, scheduled / fired | 126.000 s / 126.000 s |
+| `ffprobe` container duration | 126.085 s |
+| `ffprobe` video stream | H.264 1920x1080, starts 0.000 s, 117.867 s, 211 frames |
+| `ffprobe` audio stream | AAC, starts 0.133 s, 125.952 s |
+| frames dropped (`dropped_writer_not_ready`) | 0 |
+| `manifest.audio` | `ended_early` false, `incidents` empty, `buffers_not_accepted` 0, received 125.900 s |
+| `event_tap_incidents` | empty |
+| fixture steps | 30, latest 0.001 s late |
+| pause | 6.000 s (the script sends the chords 6 s apart) |
+| socket lines for the recorder (`lsof -i` every 2 s) | 0 |
+
+**The video track is 8.2 s shorter than the audio.** ScreenCaptureKit sends a frame only when the screen changes, and
+the recorder writes no closing frame, so the track ends at the last change (last frame at 114.4 s). The container still
+lasts 126.085 s. A tool that asks for a frame after the video track ends may get none [unverified]. Not changed.
+
+**Ledger:** 25 events (16 click, 2 double-click, 2 drag, 2 scroll, 1 `key.type` "hello telltale", 1 `key.shortcut`,
+1 `app.focus` naming `synth`). The fixture's window received all 23 mouse presses it posted, and no other app took
+focus. Nothing typed while paused or under secure input is in the ledger. `secure_input_keys_dropped` is 0: macOS
+delivered those keys to no tap, so the recorder never saw them [inferred].
+
+**Event time against the visible flash** (flash frame time minus ledger time; 30 fps grid, so +-33 ms): 22 of 22 marks,
+median 54 ms, range 21 to 87 ms. This is display latency.
+
+### Overlay offset
+
+Overlay ring frame minus visible flash frame, in 30 fps frames; negative means the overlay is early. "Raw" draws the
+mark at its ledger time; "delayed" draws it 33 ms later, which is what the recorder writes.
+
+| player, overlay | marks measured | min | median | max | within one frame |
+|---|---|---|---|---|---|
+| mpv 0.42.0, raw | 22/22 | -2 | -1 | 0 | 21/22 |
+| mpv 0.42.0, delayed | 22/22 | -1 | 0 | 1 | **22/22** |
+| VLC, raw | 22/22 | -2 | -1 | 0 | 21/22 |
+| VLC, delayed | 22/22 | -1 | 0 | 1 | **22/22** |
+
+Two VLC renders of the delayed overlay gave identical output. Every ledger click and drag end, and both drag starts:
+
+| mark | ledger ms | mpv raw | mpv delayed | VLC raw | VLC delayed |
+|---|---|---|---|---|---|
+| click | 4265 | -1 | -1 | -1 | 0 |
+| click | 10246 | -1 | 0 | -1 | 0 |
+| click | 16246 | 0 | 1 | 0 | 1 |
+| click | 22247 | -1 | 0 | -1 | 0 |
+| doubleclick | 22747 | -1 | 0 | -1 | 0 |
+| click | 28245 | 0 | 1 | 0 | 1 |
+| click | 34245 | -1 | 0 | -1 | 0 |
+| drag start | 34745 | 0 | 1 | 0 | 1 |
+| drag end | 35826 | -1 | 0 | -1 | 0 |
+| click | 40245 | 0 | 1 | 0 | 1 |
+| click | 46245 | -1 | 0 | -1 | 0 |
+| click | 52246 | -1 | 0 | -1 | 0 |
+| click | 58245 | 0 | 1 | 0 | 1 |
+| doubleclick | 58745 | -1 | 0 | -1 | 0 |
+| click | 64246 | -2 | -1 | -2 | -1 |
+| click | 70245 | -1 | 0 | -1 | 0 |
+| drag start | 70745 | -1 | 0 | -1 | 0 |
+| drag end | 71774 | -1 | 0 | -1 | 0 |
+| click | 76245 | -1 | 0 | -1 | 0 |
+| click | 82245 | -1 | 0 | -1 | 0 |
+| click | 104745 | 0 | 1 | 0 | 1 |
+| click | 110746 | 0 | 1 | 0 | 1 |
+
+### 10-minute mic runs (earlier, before the fixes above)
 
 **Early mic stops: none recurred.** Two 10-minute mic-only runs (`scripts/mic-run.sh 600 a|b`, run one after the
 other), both complete, `ended_early` false, `incidents` empty:
@@ -106,40 +176,11 @@ other), both complete, `ended_early` false, `incidents` empty:
 | a | 600300 | 600450 | 600194 | 28814400 |
 | b | 600400 | 600526 | 600297 | 28819200 |
 
-The 2-minute session's audio also ended normally (received 133400 ms, span 133299 ms, no incidents). In M0 two of
+The final recording's audio was also whole. In M0 two of
 four Swift runs stopped at 30 s and 86 s with no cause found; Cameron suspected AirPods changing the input list.
-With AirPods out, 0 of 3 runs here stopped early. That fits his theory but does not prove it: M0's cause was
-never observed, and the config-change check has not fired yet.
-
-**2-minute synthetic session** (`scripts/m1-session.sh`, final run): `video.mp4` 133.67 s, 247 frames (ScreenCaptureKit
-sends frames on change, so a still screen gives few), 1920x1080, 0 frames dropped (`dropped_writer_not_ready`),
-first frame 2.79 s after the anchor. Ledger: 27 events (16 click, 2 double-click, 2 drag, 2 scroll, 1 `key.type`
-"hello telltale", 1 `key.shortcut`, 3 `app.focus`). 0 socket lines for the recorder from `lsof -i` sampled every
-2 s over the run (a connection shorter than 2 s could be missed).
-
-- Privacy: the click and the typed "unseen" sent while paused are not in the ledger. The six keys of "secret"
-  typed under secure input are not in the ledger either, but `secure_input_keys_dropped` is 0: macOS delivered
-  them to no tap, so the recorder never saw them [inferred]. The counter only counts keys that reach the tap.
-- Event time vs the visible flash (30 fps grid, so +-33 ms): median +50 ms, range -88 to +98 ms, 17 of 18 clicks
-  found. The flash shows about a frame and a half after the kernel stamp, which is display latency.
-- `event_tap_incidents` lists "tap disabled (user input)" at about 136 s, after the end of the session script; the
-  recorder re-enables the tap. Not seen mid-session.
-
-**Overlay offset** (overlay ring frame minus visible flash frame, 30 fps frames; negative = overlay early; 13 of
-the 17 flashes had a matching ring; the rest had none within 15 frames):
-
-| player | n | min | median | max | within one frame |
-|---|---|---|---|---|---|
-| mpv 0.42.0 (`--vo=image`, libass) | 13 | -2 | -1 | -1 | 11/13 |
-| VLC, first render (headless transcode, soverlay) | 13 | -2 | -1 | 7 | 5/13 |
-| VLC, second render of the same video | 13 | -2 | -1 | 5 | 7/13 |
-
-Per click, mpv: -2 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1. VLC first: -1 -2 3 -1 -1 2 -1 -2 -2 -2 -2 7 -1;
-second: -1 -1 5 2 4 -1 -1 -1 -1 5 2 -2 -1. The same video gives different VLC offsets on each render; mpv gave the same twice.
-Both medians are -1 frame, matching the display latency above. mpv meets the one-frame target for 11 of 13
-clicks (the other two are 2 frames early). VLC's spread is wider; its transcode path adds up to two frames of
-its own jitter (see limits), so I do not claim a VLC miss from this. mpv was installed by Cameron during the run
-(TEL-2 #27872), not by me.
+With AirPods out, no run here stopped early (two mic runs and the final recording). That fits his theory but does not prove it: M0's cause was
+never observed, and the config-change check has not fired yet. The watchdog, which did not run
+in runs a and b, did run in the final recording and logged nothing.
 
 ## Failed and fixed runs
 
@@ -155,8 +196,8 @@ Four earlier session runs this day were not usable; the fixes are in this MR.
   mouse-up, so the window never drew the flash. The script now runs on a background queue, and a global
   monitor flips the flash when the window is not active. 17 of 18 flashes in the final run.
 - The overlay script died after VLC (wrong build directory, then a failing `kill` under `set -e`); both fixed, and it now also renders in mpv when installed.
-- Still odd: in the final run the fixture script ran about 9 s late after the secure-input step, so the pause and
-  resume chords were 0.84 s apart instead of 5 s. The privacy checks above still held. Cause not found.
+- In the first recording's final run the fixture script ran about 9 s late after the secure-input step, so the pause and
+  resume chords were 0.84 s apart instead of 5 s. The privacy checks still held. The cause was timer leeway ("Fixed after review").
 
 **Run 5 (second recording, head `317b204`): failed, and recorded the real screen.** The fixture's window never
 showed on the recorded display, where another app was full screen. The synthetic input went to that app, and the video
@@ -164,7 +205,7 @@ held 126 s of the real screen with room audio. Every one of its 3534 frames was 
 before the first click. The overlay check was stopped, and the video and every rendered frame deleted; no frame was
 viewed. The likely cause is that the window did not ask to appear over a full-screen app [inferred].
 
-Changed since, and **not yet run against a real window**:
+Changed since:
 
 - `synth` uses the accessory activation policy and `canJoinAllSpaces` + `fullScreenAuxiliary`.
 - Before `up` (so before the recorder starts), before every press, move, key and scroll, and five times a second, it
@@ -174,20 +215,14 @@ Changed since, and **not yet run against a real window**:
 - `m1-session.sh` stops on a failed build, and leaves no video or rendered frame however it ends
   (`scripts/test-session.sh`, stand-ins, no capture: 6 of 6 cases pass).
 
-Recorder numbers from run 5, which do not depend on what was on screen:
+Its overlay offsets were not measured.
 
-| | value |
-|---|---|
-| requested / manifest video duration | 126 s / 126.181 s |
-| `ffprobe` | H.264 1920x1080 126.182 s; AAC 126.059 s, starting at 0.166 s |
-| frames, dropped | 3534, 0 |
-| duration stop, scheduled / fired | 126.000 s / 126.000 s |
-| fixture steps, latest | 0.001 s late |
-| audio | `ended_early` false, `incidents` empty, `buffers_not_accepted` 0 |
-| `event_tap_incidents` | empty |
-| socket lines for the recorder (`lsof -i` every 2 s) | 0 |
+**Before the final recording**, with no input and no recording: `synth` ran alone over a full-screen window from a throwaway app. Its
+window was topmost on the main display in the system's window list, it stayed up for 8 s, and its truth log was empty.
+When that app took focus afterwards, `synth` exited with "another app is active". The final recording then ran once, with no failure.
 
-The overlay offsets for this session were not measured.
+One guard was added before the final recording: `synth` now also stops if its global monitor sees a mouse press, which means the
+press reached another app. No press did, so this path has **not** run [unverified].
 
 ## Overlay check method and limits
 
@@ -196,4 +231,3 @@ while the mouse button is down), records a fixed 2-minute script of synthetic in
 video, the manifest numbers and `scripts/overlay-check.sh`, and deletes the video. The check resamples to 30 fps and
 renders `overlay.ass`, raw and delayed, in mpv (`--vo=image`, libass) and in VLC (y4m output). Offsets are ring
 frame minus flash frame within one rendering, in 30 fps frames. One session is a sample, not a distribution.
-The overlay table under "Measurements" used the earlier tool (red rings only, VLC transcode).
