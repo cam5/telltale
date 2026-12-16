@@ -66,3 +66,11 @@ dependency forces a change.
 Rejected: permissive-only dependencies; ruling out openadapt-capture on licence.
 Settled: Cameron, TEL-3.
 Recorded: TEL-3 #28152.
+
+## 2026-12-15: Ledger fields are fixed as merged in M1
+The fields are the brief's minimum (`t_epoch_ms`, `t_video_ms`, `type`, `pos`, `target`, `text`, `source`) and, on the
+types that need them, `pos_end`, `duration_ms`, `scroll_dx` and `scroll_dy`.
+Why: the brief makes any schema change after M1 Cameron's call, and these are the M1 schema.
+Rejected: holding the merge for TEL-5.
+Settled: Cameron, TEL-2 #28296.
+Recorded: TEL-2 #28296.

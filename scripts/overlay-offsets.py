@@ -1,6 +1,6 @@
 # M1 overlay check: per ledger mouse event, the frame where the white flash changes and where its overlay ring appears.
 # usage: overlay-offsets.py regions LEDGER                          region list for overlaycheck, one line per mark
-#        overlay-offsets.py tracks MANIFEST STREAMS.json PTS        video and audio track lengths, longest picture gap
+#        overlay-offsets.py tracks MANIFEST tracks.txt PTS          video and audio track ends, longest picture gap
 #        overlay-offsets.py aligned direct.txt rendering.txt        lines the rendering up with the file by its flash, or fails
 #        overlay-offsets.py flash LEDGER PTS direct.txt             flash time minus ledger time in the video itself
 #        overlay-offsets.py table LEDGER PTS PLAYER raw.txt delayed.txt
@@ -48,14 +48,14 @@ def measure(mark, r, index, pts):
 def stats(v):
     return f"n={len(v)} min {min(v):.0f} median {st.median(v):.0f} max {max(v):.0f}"
 
-def tracks(manifest, streams, pts):
+def tracks(manifest, presented, pts):
     m = json.load(open(manifest))["video"]
     end = {}
-    for s in json.load(open(streams))["streams"]:
-        start, length = float(s["start_time"]), float(s["duration"])
-        end[s["codec_type"]] = start + length
-        print(f"{s['codec_type']} track: starts {start:.3f} s, lasts {length:.3f} s, ends {start + length:.3f} s")
-    if "audio" in end:
+    for line in open(presented):
+        kind, start, stop = line.split()
+        end[kind] = float(stop)
+        print(f"{kind} track as presented: {float(start):.3f} to {float(stop):.3f} s")
+    if "audio" in end:   # ffprobe's audio duration also counts the AAC encoder's priming and padding
         print(f"video end minus audio end: {(end['video'] - end['audio']) * 1000:+.0f} ms")
     length = end["video"] * 1000
     print(f"manifest video.duration_ms {m['duration_ms']}; video track {length:.0f} ms ({length - m['duration_ms']:+.0f} ms)")

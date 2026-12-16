@@ -15,8 +15,9 @@ command -v mpv >/dev/null || { echo "mpv not found" >&2; exit 1; }; [ -x "$VLC" 
 SIZE=$(python3 -I -c "import json;v=json.load(open('$S/manifest.json'))['video'];print(v['width'],v['height'])")
 ffprobe -v error -select_streams v -show_entries frame=pts_time -of csv=p=0 "$S/video.mp4" | tr -d , > "$W/pts.txt"
 N=$(wc -l < "$W/pts.txt" | tr -d ' ')
-ffprobe -v error -show_entries stream=codec_type,start_time,duration -of json "$S/video.mp4" > "$W/streams.json"
-python3 -I "$HERE/overlay-offsets.py" tracks "$S/manifest.json" "$W/streams.json" "$W/pts.txt"
+ffprobe -v error -show_entries stream=codec_type,duration -of compact "$S/video.mp4"
+"$B/overlaycheck" tracks "$S/video.mp4" > "$W/tracks.txt"
+python3 -I "$HERE/overlay-offsets.py" tracks "$S/manifest.json" "$W/tracks.txt" "$W/pts.txt"
 "$B/telltale" overlay "$S" --mouse-delay-ms 0 --out "$W/raw.ass"
 "$B/telltale" overlay "$S" --out "$W/delayed.ass"
 python3 -I "$HERE/overlay-offsets.py" regions "$S/ledger.jsonl" > "$W/regions.txt"
