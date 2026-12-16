@@ -74,3 +74,17 @@ Why: the brief makes any schema change after M1 Cameron's call, and these are th
 Rejected: holding the merge for TEL-5.
 Settled: Cameron, TEL-2 #28296.
 Recorded: TEL-2 #28296.
+
+## 2026-12-16: Repeated frames keep the overlay on time
+Decision: the recorder keeps a frame at least every 1/30 s, with keyframes 10 s apart.
+Why: without the repeats, typed text never showed on a still screen and click rings cleared
+1.5 to 3.6 s late.
+Cost accepted: on a still 1080p screen, 13.5 MB a minute (was 1.2) and 4.7% of one core (was 0.1%).
+Rejected: holding the merge to try fewer keyframes or a lower bitrate.
+Settled: Cameron, TEL-5 #28656.
+
+## 2026-12-16: Ledger `target` is an object
+Decision: `target` on clicks and drags is an object with `app`, `role`, `title` and `window`, or null.
+Why: a log join compares the fields directly, and the web adapter can add a `selector` key.
+Rejected: one string, which needs escaping rules because titles can hold any separator.
+Settled: Cameron, TEL-6 #28659.
