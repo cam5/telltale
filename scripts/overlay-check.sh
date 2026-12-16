@@ -1,0 +1,46 @@
+#!/bin/sh
+# M1 overlay check: one row per ledger mouse event, with the frame its flash appears and the frame its ring appears,
+# as rendered by mpv and by VLC, for overlay.ass both raw (at the ledger time) and delayed (as the recorder writes it).
+# mpv: --vo=image (libass). VLC: playback through its y4m video output (no window), which gave identical frames on two
+# runs; its headless transcode did not. VLC plays in real time, three times: about 3 x the video's length.
+# usage: scripts/overlay-check.sh SESSION_DIR [WORK_DIR]
+# The video is first resampled to a constant 30 fps, so frames are 30 fps frames. Needs a release build (TELLTALE_BUILD).
+set -e
+S=$(cd "$1" && pwd); W=${2:-$HOME/Library/Caches/telltale/overlay-check}; mkdir -p "$W"
+B=${TELLTALE_BUILD:-$HOME/Library/Caches/telltale/build}/release; HERE=$(cd "$(dirname "$0")" && pwd)
+VLC=${VLC:-/Applications/VLC.app/Contents/MacOS/VLC}
+command -v mpv >/dev/null || { echo "mpv not found" >&2; exit 1; }; [ -x "$VLC" ] || { echo "VLC not found at $VLC" >&2; exit 1; }
+SIZE=$(python3 -I -c "import json;v=json.load(open('$S/manifest.json'))['video'];print(v['width'],v['height'])")
+ffmpeg -v error -y -i "$S/video.mp4" -an -vf fps=30 -c:v libx264 -crf 18 -pix_fmt yuv420p "$W/cfr.mp4"
+N=$(ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 "$W/cfr.mp4")
+"$B/telltale" overlay "$S" --mouse-delay-ms 0 --out "$W/raw.ass"
+"$B/telltale" overlay "$S" --out "$W/delayed.ass"
+python3 -I "$HERE/overlay-offsets.py" regions "$S/ledger.jsonl" > "$W/regions.txt"
+detect() { ffmpeg -v error "$@" -frames:v "$N" -f rawvideo -pix_fmt rgb24 - | "$B/overlaycheck" $SIZE "$W/regions.txt"; }
+whole() { got=$(wc -l < "$1"); [ "$got" -ge "$N" ] || { echo "$1 has $got of $N frames" >&2; exit 1; }; }
+detect -i "$W/cfr.mp4" > "$W/direct.txt"; python3 -I "$HERE/overlay-offsets.py" flash "$S/ledger.jsonl" "$W/direct.txt"
+
+for a in raw delayed; do
+  rm -rf "$W/mpv"; mkdir -p "$W/mpv"
+  mpv --no-config --really-quiet --no-audio --untimed --sub-file="$W/$a.ass" --vo=image --vo-image-format=jpg \
+    --vo-image-jpeg-quality=95 --vo-image-outdir="$W/mpv" "$W/cfr.mp4"
+  detect -framerate 30 -i "$W/mpv/%08d.jpg" > "$W/mpv-$a.txt"; whole "$W/mpv-$a.txt"; rm -rf "$W/mpv"
+done
+python3 -I "$HERE/overlay-offsets.py" table "$S/ledger.jsonl" mpv "$W/mpv-raw.txt" "$W/mpv-delayed.txt"
+
+vlc_render() {   # $1 = raw|delayed, $2 = output. VLC does not exit by itself here, so it has a time limit.
+  rm -f "$W/vlc.y4m"; mkfifo "$W/vlc.y4m"
+  perl -e 'alarm shift; exec @ARGV' $((N / 30 + 20)) "$VLC" -I dummy --no-audio --codec=avcodec --avcodec-hw=none \
+    --no-drop-late-frames --no-skip-frames --no-video-title-show --no-osd --sub-file="$W/$1.ass" \
+    --vout=yuv --yuv-file="$W/vlc.y4m" --yuv-yuv4mpeg2 "$W/cfr.mp4" > "$W/vlc.log" 2>&1 &
+  P=$!
+  perl -e 'alarm shift; exec @ARGV' $((N / 30 + 40)) ffmpeg -v error -i "$W/vlc.y4m" -frames:v "$N" -f rawvideo -pix_fmt rgb24 - \
+    | "$B/overlaycheck" $SIZE "$W/regions.txt" > "$2"
+  kill $P 2>/dev/null || true; wait $P 2>/dev/null || true; rm -f "$W/vlc.y4m"; whole "$2"
+}
+vlc_render raw "$W/vlc-raw.txt"; vlc_render delayed "$W/vlc-delayed.txt"; vlc_render delayed "$W/vlc-delayed-again.txt"
+python3 -I "$HERE/overlay-offsets.py" table "$S/ledger.jsonl" VLC "$W/vlc-raw.txt" "$W/vlc-delayed.txt"
+if cmp -s "$W/vlc-delayed.txt" "$W/vlc-delayed-again.txt"; then echo "VLC: two renders of the delayed overlay are identical"
+else echo "VLC: two renders of the delayed overlay DIFFER in $(diff "$W/vlc-delayed.txt" "$W/vlc-delayed-again.txt" | grep -c '^<') frames"
+  python3 -I "$HERE/overlay-offsets.py" table "$S/ledger.jsonl" "VLC second render" "$W/vlc-raw.txt" "$W/vlc-delayed-again.txt"; fi
+rm -f "$W/cfr.mp4"

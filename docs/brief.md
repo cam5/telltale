@@ -52,7 +52,7 @@ for all offsets. Never read wall-clock per event.
 4. Agent-facing reader: a CLI (and later an MCP server) answering "what happened between
    t1 and t2" and "show me the events around this log line".
 
-## Milestone 0: build-vs-adopt spike (first; write up before coding)
+## Milestone 0: build-vs-adopt spike (settled: thin Swift recorder, Swift reader; see decisions.md)
 Evaluate openadapt-capture (MIT; SQLite events + mp4 + optional Whisper audio) as the core
 recorder. Verify from its current source and docs, not from this brief: macOS reliability,
 timestamp precision, drag handling, audio sync drift over a 10-minute session, maintenance
@@ -75,8 +75,8 @@ recommendation and stop for Cameron's sign-off.
 ## Constraints
 - macOS only for now. Keep platform code behind an interface, but do not build for other
   platforms.
-- Licence Apache-2.0; dependencies must be compatible. No source-available or
-  commercial-licence dependencies.
+- Licence Apache-2.0; for dependencies see `docs/decisions.md`, "Open-source dependencies are fine, copyleft
+  included" (2026-12-15). No source-available or commercial-licence dependencies.
 - Fully local. No network calls at record or process time.
 - Privacy: recording only between explicit start and stop; a pause hotkey; never log
   keystrokes while macOS secure input is active; a redaction pass option for typed text.
@@ -102,5 +102,5 @@ sync, Windows/Linux.
 
 ## Settled
 - Repository: GitLab cam5/telltale (main), GitHub cam5/telltale (public mirror).
-- Language: Swift for the recorder; reader CLI decided in M0.
+- Language: Swift for the recorder and the reader CLI (M0, decisions.md).
 - First log join: accessibility targets.
