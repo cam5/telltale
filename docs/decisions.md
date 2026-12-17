@@ -88,3 +88,10 @@ Decision: `target` on clicks and drags is an object with `app`, `role`, `title` 
 Why: a log join compares the fields directly, and the web adapter can add a `selector` key.
 Rejected: one string, which needs escaping rules because titles can hold any separator.
 Settled: Cameron, TEL-6 #28659.
+
+## 2026-12-16: BlackHole is not evidence that an input works
+Decision: audio input tests use a physical microphone. BlackHole stays out of run scripts and is not proof that `--input` works.
+Why: Cameron: "Blackhole is an audio routing trick not a real input, don't rely on that".
+Rejected: a virtual loopback device as the test input.
+Settled: Cameron, TEL-14 #28886.
+Recorded: TEL-14 #28886.
