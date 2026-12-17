@@ -13,7 +13,7 @@ let package = Package(
         // CLI: `telltale record` and `telltale overlay`.
         .executableTarget(name: "telltale", dependencies: ["TelltaleCore", "TelltaleRecorder"]),
         // Telltale.app: assembled and signed by scripts/build-app.sh. Shows the four permissions, and the menu bar recording controls.
-        .executableTarget(name: "TelltaleApp", dependencies: ["TelltaleRecorder"]),
+        .executableTarget(name: "TelltaleApp", dependencies: ["TelltaleCore", "TelltaleRecorder"]),
         // Test fixtures for the M1 overlay check; not part of the product.
         .executableTarget(name: "synth", dependencies: ["TelltaleCore"]),
         .executableTarget(name: "overlaycheck"),

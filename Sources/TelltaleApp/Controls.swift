@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import TelltaleCore
 import TelltaleRecorder
 
 /// The status item and its menu. One `Recorder` per recording, the same class the CLI uses.
@@ -12,6 +14,17 @@ import TelltaleRecorder
     var quitWhenDone = false
     var showPermissions: () -> Void = {}
 
+    // Audio input: the choice is stored by UID; the meter reads the preview before a recording and the recorder during one.
+    let defaults = UserDefaults.standard
+    var choice: InputChoice { get { InputChoice(stored: defaults.string(forKey: "audioInput")) } set { defaults.set(newValue.stored, forKey: "audioInput") } }
+    var resolution = InputResolution.systemDefault(nil)
+    let preview = LevelPreview()
+    var meterTimer: Timer?
+    var menuOpen = false
+    let micItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+    let micMenu = NSMenu()
+    let meter = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+
     let start = NSMenuItem(title: "Start Recording", action: #selector(startRecording), keyEquivalent: "")
     let pause = NSMenuItem(title: "Pause", action: #selector(pauseRecording), keyEquivalent: "")
     let resume = NSMenuItem(title: "Resume", action: #selector(resumeRecording), keyEquivalent: "")
@@ -24,6 +37,9 @@ import TelltaleRecorder
         last = latestBundle(in: root)
         let m = NSMenu(); m.delegate = self; m.autoenablesItems = false
         for i in [start, pause, resume, stop] { i.target = self; m.addItem(i) }
+        m.addItem(.separator())
+        micMenu.autoenablesItems = false; micItem.submenu = micMenu; m.addItem(micItem)
+        meter.isEnabled = false; m.addItem(meter)
         m.addItem(.separator())
         folder.title = "Saves to \((root.path as NSString).abbreviatingWithTildeInPath)"; folder.isEnabled = false
         m.addItem(folder)
@@ -45,13 +61,77 @@ import TelltaleRecorder
             item.button?.image = img?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.systemRed]))
         }
         item.button?.toolTip = state.label
-        start.isEnabled = state.canStart; pause.isEnabled = state.canPause
+        start.isEnabled = state.canStart && resolution.canStart; pause.isEnabled = state.canPause
         resume.isEnabled = state.canResume; stop.isEnabled = state.canStop
         // Pause and Resume share a slot: show the one that applies.
         pause.isHidden = state == .paused; resume.isHidden = state != .paused
         openLast.isEnabled = last != nil
+        micItem.isEnabled = state == .idle        // the input is fixed for a recording
+        micItem.title = "Microphone: " + inputTitle()
+        meter.isHidden = !resolution.mic
+        meter.title = meterLine()
     }
-    func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); render() }
+    func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
+
+    // MARK: audio input
+    func inputTitle() -> String {
+        switch resolution {
+        case .noMic: return "None (no mic)"
+        case .systemDefault(let d): return d.map { "\($0.name) (system default)" } ?? "no input available"
+        case .device(let d): return d.name
+        case .notConnected: return "\(defaults.string(forKey: "audioInputName") ?? "chosen input") (not connected)"
+        }
+    }
+    /// The recorder's own buffers during a recording, the preview's otherwise.
+    func meterLine() -> String {
+        if let r = recorder { return meterText(r.level.state) }
+        if !Permission.microphone.granted { return "Level: Microphone is not granted (Permissions…)" }
+        if case .notConnected = resolution { return "Level: input not connected; pick another" }
+        return menuOpen ? meterText(preview.level.state) : "Level: shown while this menu is open"
+    }
+    func refreshInputs() {
+        let devices = audioInputs()
+        resolution = resolveInput(choice, connected: devices)
+        micMenu.removeAllItems()
+        for d in devices {
+            let i = NSMenuItem(title: d.isDefault ? "\(d.name) (system default)" : d.name, action: #selector(pickInput(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = d
+            i.state = resolution.device?.uid == d.uid || (choice == .unset && d.isDefault) ? .on : .off
+            micMenu.addItem(i)
+        }
+        if case .notConnected = resolution {
+            let i = NSMenuItem(title: inputTitle(), action: nil, keyEquivalent: ""); i.isEnabled = false; i.state = .on
+            micMenu.insertItem(i, at: 0)
+        }
+        micMenu.addItem(.separator())
+        let none = NSMenuItem(title: "None (no mic)", action: #selector(pickNone), keyEquivalent: ""); none.target = self
+        none.state = choice == .none ? .on : .off
+        micMenu.addItem(none)
+    }
+    @objc func pickInput(_ i: NSMenuItem) {
+        guard let d = i.representedObject as? AudioInputDevice else { return }
+        choice = .device(uid: d.uid); defaults.set(d.name, forKey: "audioInputName")
+        refreshInputs(); render(); restartPreview()
+    }
+    @objc func pickNone() { choice = .none; refreshInputs(); render(); restartPreview() }
+
+    /// The mic opens only while the menu is open, and only when nothing is recording.
+    func restartPreview() {
+        preview.stop()
+        guard menuOpen, state == .idle, resolution.mic, resolution.canStart, Permission.microphone.granted else { return }
+        do { try preview.start(resolution.device) } catch { warn("level preview: \(error)") }
+    }
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === item.menu else { return }
+        menuOpen = true; refreshInputs(); restartPreview(); render()
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.meter.title = self?.meterLine() ?? "" } }
+        RunLoop.main.add(t, forMode: .common)    // a menu tracks in its own run loop mode
+        meterTimer = t
+    }
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === item.menu else { return }
+        menuOpen = false; meterTimer?.invalidate(); meterTimer = nil; preview.stop(); render()
+    }
 
     func alert(_ title: String, _ detail: String) {
         let a = NSAlert(); a.messageText = title; a.informativeText = detail; a.alertStyle = .warning
@@ -59,9 +139,10 @@ import TelltaleRecorder
     }
 
     @objc func startRecording() {
-        guard state.canStart else { return }
+        refreshInputs(); preview.stop()
+        guard state.canStart, resolution.canStart else { return }
         let dir = root.appendingPathComponent(sessionFolderName(Date()), isDirectory: true)
-        var o = Options(); o.out = dir.path
+        var o = Options(); o.out = dir.path; o.mic = resolution.mic; o.input = resolution.device
         let r = Recorder(o)
         r.onPauseChange = { [weak self] p in MainActor.assumeIsolated { if self?.state == .recording || self?.state == .paused { self?.state = p ? .paused : .recording } } }
         recorder = r; current = dir; state = .starting
