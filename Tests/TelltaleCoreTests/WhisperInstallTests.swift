@@ -114,3 +114,29 @@ private struct OneSegment: Transcriber { func transcribe(wav: URL) throws -> [Se
     #expect(try String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8).contains("Second one."))
     #expect(try String(contentsOf: dir.appendingPathComponent("ledger.jsonl"), encoding: .utf8).contains("speech.segment"))
 }
+
+@Test func transcriberChoiceUsesTheOnlyOneAvailable() {
+    #expect(resolveTranscriber(stored: nil, whisper: false, parakeet: false) == nil)
+    #expect(resolveTranscriber(stored: .parakeet, whisper: false, parakeet: false) == nil)
+    #expect(resolveTranscriber(stored: nil, whisper: true, parakeet: false) == .whisper)
+    #expect(resolveTranscriber(stored: .parakeet, whisper: true, parakeet: false) == .whisper)   // stored one is gone
+    #expect(resolveTranscriber(stored: nil, whisper: false, parakeet: true) == .parakeet)
+    #expect(resolveTranscriber(stored: .whisper, whisper: false, parakeet: true) == .parakeet)
+    #expect(resolveTranscriber(stored: .parakeet, whisper: true, parakeet: true) == .parakeet)
+    #expect(resolveTranscriber(stored: .whisper, whisper: true, parakeet: true) == .whisper)
+    #expect(resolveTranscriber(stored: nil, whisper: true, parakeet: true) == .whisper)
+}
+
+@Test func parakeetFolderNeedsItsModelFiles() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("telltale-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(!parakeetFolderReady(dir))
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    #expect(!parakeetFolderReady(dir))
+    for n in ["Encoder.mlmodelc", "Decoder.mlmodelc", "Preprocessor.mlmodelc", "JointDecisionv3.mlmodelc"] {
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent(n), withIntermediateDirectories: true)
+    }
+    #expect(!parakeetFolderReady(dir))      // vocab missing
+    try Data().write(to: dir.appendingPathComponent("parakeet_v3_vocab.json"))
+    #expect(parakeetFolderReady(dir))
+}

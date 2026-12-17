@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import TelltaleCore
+import TelltaleParakeet
 import TelltaleRecorder
 
 /// The status item and its menu. One `Recorder` per recording, the same class the CLI uses.
@@ -45,6 +46,11 @@ import TelltaleRecorder
     let tStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let tInstall = NSMenuItem(title: "", action: #selector(installDefault), keyEquivalent: "")
     let tLight = NSMenuItem(title: "", action: #selector(installLight), keyEquivalent: "")
+    // The choice, one level up: Whisper's state and Install, and Parakeet, each a menu item that picks it.
+    var stored: TranscriberChoice? { get { defaults.string(forKey: "transcriber").flatMap(TranscriberChoice.init(rawValue:)) } set { defaults.set(newValue?.rawValue, forKey: "transcriber") } }
+    let parakeetFolder = ParakeetTranscriber.defaultFolder
+    let wItem = NSMenuItem(title: "", action: #selector(whisperItem), keyEquivalent: "")
+    let pItem = NSMenuItem(title: "", action: #selector(pickParakeet), keyEquivalent: "")
     let tAbout = NSMenuItem(title: "Privacy and Licences…", action: #selector(aboutTranscription), keyEquivalent: "")
 
     override init() {
@@ -60,6 +66,7 @@ import TelltaleRecorder
         m.addItem(folder)
         openLast.target = self; m.addItem(openLast)
         m.addItem(.separator())
+        for i in [wItem, pItem] { i.target = self; m.addItem(i) }
         tMenu.autoenablesItems = false; tItem.submenu = tMenu
         tStatus.isEnabled = false; tMenu.addItem(tStatus); tMenu.addItem(tInstall); tMenu.addItem(tLight); tMenu.addItem(.separator()); tMenu.addItem(tAbout)
         for i in [tInstall, tLight, tAbout] { i.target = self }
@@ -110,8 +117,29 @@ import TelltaleRecorder
         tInstall.title = label(.small, false); tLight.title = label(.base, true)
         tInstall.isEnabled = !busy && have != .small; tLight.isEnabled = !busy && have == nil
         tLight.isHidden = have == .small
-        tItem.title = "Transcription"
+        tItem.title = "More Transcription Options"
+        // Top level: Whisper (install or pick) and Parakeet (pick; never downloaded).
+        let pk = parakeetFolderReady(parakeetFolder)
+        let use = resolveTranscriber(stored: stored, whisper: have != nil, parakeet: pk)
+        switch install {
+        case .downloading(let m, let pct): wItem.title = "Whisper: downloading \(m.id), \(pct)%"; wItem.isEnabled = false
+        case .failed(let m, _): wItem.title = "Whisper: install failed. Retry install of \(m.id)"; wItem.isEnabled = true
+        case .idle:
+            if let h = have { wItem.title = "Whisper (\(h.id))"; wItem.isEnabled = pk }   // nothing to pick between with one
+            else { wItem.title = "Install Whisper (\(Int((Double(WhisperModel.small.bytes) / 1e6).rounded())) MB download)"; wItem.isEnabled = true }
+        }
+        wItem.state = use == .whisper ? .on : .off
+        pItem.title = pk ? "Parakeet v3 (FluidAudio model folder)" : "Parakeet v3: model folder not found"
+        pItem.isEnabled = pk; pItem.state = use == .parakeet ? .on : .off
+        pItem.toolTip = pk ? nil : "Looked in \((parakeetFolder.path as NSString).abbreviatingWithTildeInPath). Telltale does not download it."
     }
+    /// Whisper's top-level item installs when no model is there (or a retry is due) and otherwise picks Whisper.
+    @objc func whisperItem() {
+        if WhisperModel.installed(in: models) == nil { startInstall(.small) }
+        else if case .failed(let m, _) = install { startInstall(m) }
+        else { stored = .whisper; render() }
+    }
+    @objc func pickParakeet() { stored = .parakeet; render() }
     func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
 
     // MARK: audio input
@@ -244,7 +272,14 @@ import TelltaleRecorder
     }
     /// After a recording: with a model installed, the bundle gets a transcript. Offline; nothing leaves the Mac.
     func transcribeLast(_ dir: URL) async {
-        guard let res = Bundle.main.resourceURL, let driver = installedTranscriber(resources: res, models: models) else { return }
+        let whisper = Bundle.main.resourceURL.flatMap { installedTranscriber(resources: $0, models: models) }
+        let pk = parakeetFolderReady(parakeetFolder)
+        let driver: Transcriber
+        switch resolveTranscriber(stored: stored, whisper: whisper != nil, parakeet: pk) {
+        case .whisper?: driver = whisper!
+        case .parakeet?: driver = ParakeetTranscriber(folder: parakeetFolder)
+        case nil: return
+        }
         transcribing = true; transcriptNote = nil
         do {
             let n = try await Task.detached { try await transcribeBundle(dir, driver: driver) }.value
