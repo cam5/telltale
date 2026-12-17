@@ -95,3 +95,16 @@ Why: Cameron: "Blackhole is an audio routing trick not a real input, don't rely 
 Rejected: a virtual loopback device as the test input.
 Settled: Cameron, TEL-14 #28886.
 Recorded: TEL-14 #28886.
+
+## 2026-12-17: The network rule is about recordings and metadata
+Decision: the app never moves a recording or its metadata across the network. Models download only when the user clicks Install. Reading FluidAudio's shared model folder needs no download.
+Why: Cameron said "no network at record or process time" is not an iron law; the line is recordings and metadata.
+Rejected: the older wording, which would have ruled out a model download.
+Settled: Cameron, TEL-20 #30340.
+Recorded: TEL-20.
+
+## 2026-12-17: One transcriber interface, three drivers
+Decision: transcription uses one interface with three drivers (command, model folder, click-to-install) feeding one sentence splitter and the 200 ms alignment check.
+Rejected: Whisper-only.
+Settled: Cameron, TEL-20 #30340.
+Recorded: TEL-20.
