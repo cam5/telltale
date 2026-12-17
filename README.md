@@ -49,3 +49,8 @@ Main repository: GitLab (cam5/telltale). The GitHub repository is a mirror; open
 merge requests on GitLab.
 
 Licence: Apache-2.0.
+
+`transcribe` can also run Parakeet TDT 0.6B v3 from a model folder already on disk, through FluidAudio:
+`telltale transcribe DIR --wav FILE --parakeet [FOLDER]`, or `{"transcriber": {"model": "parakeet", "path": FOLDER}}` in settings
+(`path` is optional). The default folder is `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3`. It
+never downloads: a missing or incomplete folder is an error that names the folder. Weights licence: see `NOTICES.md`.

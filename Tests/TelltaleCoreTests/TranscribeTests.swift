@@ -76,3 +76,32 @@ let whisperJSON = #"{"transcription":[{"timestamps":{"from":"00:00:00,000","to":
     #expect(s[1].start == 1200 && s[1].end == 1500)   // already inside voiced audio: unchanged
     #expect(snapToSpeech([Segment(start: 0, end: 100, text: "x")], wav: Data("junk".utf8)) == [Segment(start: 0, end: 100, text: "x")])
 }
+
+// MARK: Parakeet driver (TEL-22)
+
+import FluidAudio
+@testable import TelltaleParakeet
+
+private func tok(_ t: String, _ s: Double, _ e: Double) -> TokenTiming { TokenTiming(token: t, tokenId: 0, startTime: s, endTime: e, confidence: 1) }
+
+@Test func parakeetTokensBecomeWordsAndSentences() {
+    let r = ASRResult(text: "Hi there. Bye.", confidence: 1, duration: 3, processingTime: 0.1, tokenTimings: [
+        tok(" H", 0.5, 0.6), tok("i", 0.6, 0.8), tok(" there", 0.8, 1.2), tok(".", 1.2, 1.3), tok(" Bye", 2.0, 2.4), tok(".", 2.4, 2.5)])
+    let segs = ParakeetTranscriber.segments(from: r)
+    #expect(segs.count == 1)
+    #expect(segs[0].words?.map(\.text) == ["Hi", "there.", "Bye."])
+    let s = splitSentences(segs)
+    #expect(s.map(\.text) == ["Hi there.", "Bye."])
+    #expect(s[1].start == 2000)
+}
+
+@Test func parakeetWithoutTokenTimingsKeepsTheText() {
+    #expect(ParakeetTranscriber.segments(from: ASRResult(text: "Hello.", confidence: 1, duration: 2, processingTime: 0)) == [Segment(start: 0, end: 2000, text: "Hello.")])
+    #expect(ParakeetTranscriber.segments(from: ASRResult(text: "", confidence: 1, duration: 2, processingTime: 0)).isEmpty)
+}
+
+@Test func parakeetMissingFolderSaysSoAndDownloadsNothing() {
+    let t = ParakeetTranscriber(folder: URL(fileURLWithPath: "/nonexistent/parakeet"))
+    do { _ = try t.transcribe(wav: URL(fileURLWithPath: "/nonexistent/a.wav")); Issue.record("should have thrown") }
+    catch { #expect("\(error)".contains("not found at /nonexistent/parakeet")); #expect("\(error)".contains("Nothing was downloaded")) }
+}

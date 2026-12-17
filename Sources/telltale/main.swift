@@ -2,16 +2,18 @@ import Foundation
 import AppKit
 import TelltaleCore
 import TelltaleRecorder
+import TelltaleParakeet
 
 let usage = """
 usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input UID-OR-NAME | --no-mic] [--no-screen]
        telltale devices            list the audio inputs: UID and name, * marks the system default
        telltale overlay DIR [--mouse-delay-ms N] [--out FILE]
                                    regenerate DIR/overlay.ass (or FILE) from DIR/ledger.jsonl
-       telltale transcribe DIR --wav FILE [--settings FILE | --command EXE --arg ARG ...]
+       telltale transcribe DIR --wav FILE [--settings FILE | --command EXE --arg ARG ... | --parakeet [FOLDER]]
                                    run the transcriber on a 16 kHz mono WAV and merge sentences into DIR/ledger.jsonl
                                    and DIR/transcript.json. Settings: {"transcriber": {"command": EXE, "args": [...]}}
-                                   with {wav} and {out} in the args; default ~/Library/Application Support/Telltale/settings.json
+                                   with {wav} and {out} in the args, or {"transcriber": {"model": "parakeet", "path": FOLDER}} (path optional: FluidAudio's
+                                   shared Parakeet v3 folder; never downloads); default ~/Library/Application Support/Telltale/settings.json
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
 """
 var args = Array(CommandLine.arguments.dropFirst())
@@ -44,8 +46,14 @@ case "transcribe":
     guard let dir = args.first else { print(usage); exit(2) }
     var wav: String?, settings = NSHomeDirectory() + "/Library/Application Support/Telltale/settings.json"
     var command: String?, targs: [String] = []
+    var parakeet = false, pfolder: String?
     var j = 1
     while j < args.count {
+        if args[j] == "--parakeet" {
+            parakeet = true; j += 1
+            if j < args.count, !args[j].hasPrefix("--") { pfolder = args[j]; j += 1 }
+            continue
+        }
         guard j + 1 < args.count else { print(usage); exit(2) }
         switch args[j] {
         case "--wav": wav = args[j + 1]
@@ -58,13 +66,18 @@ case "transcribe":
     }
     guard let wav else { print(usage); exit(2) }
     do {
-        if command == nil {
+        if command == nil && !parakeet {
             let o = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: settings))) as? [String: Any]
-            guard let t = o?["transcriber"] as? [String: Any], let c = t["command"] as? String else { throw TranscribeError("\(settings) has no transcriber.command") }
-            command = c; targs = t["args"] as? [String] ?? []
+            guard let t = o?["transcriber"] as? [String: Any] else { throw TranscribeError("\(settings) has no transcriber") }
+            if t["model"] as? String == "parakeet" { parakeet = true; pfolder = t["path"] as? String }
+            else if let c = t["command"] as? String { command = c; targs = t["args"] as? [String] ?? [] }
+            else { throw TranscribeError("\(settings) has no transcriber.command or transcriber.model") }
         }
+        let driver: Transcriber = parakeet
+            ? ParakeetTranscriber(folder: pfolder.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
+            : CommandTranscriber(command: command!, args: targs)
         let t0 = nowNs()
-        let sentences = snapToSpeech(splitSentences(try CommandTranscriber(command: command!, args: targs).transcribe(wav: URL(fileURLWithPath: wav))),
+        let sentences = snapToSpeech(splitSentences(try driver.transcribe(wav: URL(fileURLWithPath: wav))),
                                      wav: try Data(contentsOf: URL(fileURLWithPath: wav)))
         warn(String(format: "transcribed %d sentences in %.1f s", sentences.count, Double(nowNs() - t0) / 1e9))
         let man = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/manifest.json"))) as! [String: Any]
