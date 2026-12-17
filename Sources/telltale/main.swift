@@ -12,7 +12,6 @@ usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input U
        telltale transcribe DIR --wav FILE [--settings FILE | --command EXE --arg ARG ... | --parakeet [FOLDER]]
                                    run the transcriber on a 16 kHz mono WAV and merge sentences into DIR/ledger.jsonl
                                    and DIR/transcript.json. Settings: {"transcriber": {"command": EXE, "args": [...]}}
-                                   or {"transcriber": {"model": "parakeet-v3", "path": FOLDER?}} (model on disk, never downloaded)
                                    with {wav} and {out} in the args, or {"transcriber": {"model": "parakeet", "path": FOLDER}} (path optional: FluidAudio's
                                    shared Parakeet v3 folder; never downloads); default ~/Library/Application Support/Telltale/settings.json
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
