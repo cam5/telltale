@@ -67,3 +67,11 @@ private func message(_ wanted: String, mic: Bool = true) -> String? {
     #expect(abs(video.duration.seconds - 10) < 0.05 && abs(audio.duration.seconds - 2) < 0.1)
     print("audio stopped at 2 s: video \(video.duration.seconds) s, audio \(audio.duration.seconds) s, frames \(track.frames), not ready \(track.notReady)")
 }
+
+@Test func anOpenMenuRefreshesOnlyWhenTheInputsDiffer() {
+    let a = AudioInputDevice(id: 1, uid: "a", name: "A", isDefault: true)
+    let b = AudioInputDevice(id: 2, uid: "b", name: "B", isDefault: false)
+    #expect(shouldRefreshInputs(menuOpen: true, shown: [a, b], now: [a]))
+    #expect(!shouldRefreshInputs(menuOpen: true, shown: [a, b], now: [a, b]))
+    #expect(!shouldRefreshInputs(menuOpen: false, shown: [a, b], now: [a]))
+}
