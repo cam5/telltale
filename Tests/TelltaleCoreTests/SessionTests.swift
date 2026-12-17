@@ -35,3 +35,24 @@ import Foundation
     r.resume(); r.resume(); #expect(!r.isPaused)
     #expect(seen == [true, false])
 }
+
+// TEL-27: every bundle carries the agent guide, and the generated copies match docs/bundle-readme.md.
+@Test func finishedBundleHasTheAgentReadme() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-readme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var o = Options(); o.mic = false; o.screen = false; o.out = dir.path
+    let r = Recorder(o)
+    try await r.start(); try await r.stop()
+    let readme = try String(contentsOf: dir.appendingPathComponent("README.md"), encoding: .utf8)
+    #expect(readme == bundleReadme + "\n")
+    #expect(readme.contains("ledger.jsonl") && readme.contains("t_video_ms"))
+    let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("manifest.json"))) as? [String: Any]
+    #expect((manifest?["files"] as? [String])?.contains("README.md") == true)
+}
+@Test func generatedGuideCopiesAreCurrent() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let source = try String(contentsOf: root.appendingPathComponent("docs/bundle-readme.md"), encoding: .utf8)
+    #expect(bundleReadme + "\n" == source)
+    let skill = try String(contentsOf: root.appendingPathComponent("skills/telltale/SKILL.md"), encoding: .utf8)
+    #expect(skill.hasPrefix("---\nname: telltale\n") && skill.hasSuffix(source))
+}

@@ -123,3 +123,10 @@ Rejected: top-level menu items (the first version of !15) and a submenu.
 Existing-model discovery (FluidAudio's Parakeet) sits under an Advanced header, collapsed, and runs only on a click: "Scan for models" reads FluidAudio's folder, "Choose folder…" takes any Parakeet v3 folder. Cameron, TEL-25 #30539. Rejected: scanning at launch, and showing Parakeet at top level.
 Settled: Cameron, TEL-25 #30515.
 Recorded: TEL-25.
+
+## 2026-12-17: Every bundle carries an agent guide, README.md
+Decision: the recorder writes `README.md` into each bundle from one source, `docs/bundle-readme.md`. The same text ships as `skills/telltale/SKILL.md` (generated, with frontmatter). Eval arms B and C stage `README.md` (was `AGENT.md`).
+Why: an agent handed a bundle with no other context needs to know which file is the source of truth and how to read it; arm B tests what we ship and arm C can hill-climb the text (Cameron, TEL-27).
+Rejected: a hand-kept copy in each place, which drifts.
+Settled: Cameron, root sidechat, TEL-27.
+Recorded: TEL-27.
