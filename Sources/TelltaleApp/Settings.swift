@@ -28,6 +28,14 @@ extension Permission {
     let light = NSButton(title: "", target: nil, action: nil)
     let parakeetRadio = NSButton(radioButtonWithTitle: "Parakeet v3", target: nil, action: nil)
     let parakeetState = NSTextField(labelWithString: "")
+    // Advanced: nothing here runs until a click.
+    let disclosure = NSButton(title: "Advanced", target: nil, action: nil)
+    let advanced = NSStackView()
+    let scan = NSButton(title: "Scan for models", target: nil, action: nil)
+    let choose = NSButton(title: "Choose folder…", target: nil, action: nil)
+    let found = NSTextField(wrappingLabelWithString: "")
+    let use = NSButton(title: "Use this model", target: nil, action: nil)
+    var candidate: URL?
     // Permissions
     var labels: [Permission: NSTextField] = [:]
     var requests: [Permission: NSButton] = [:]
@@ -49,7 +57,24 @@ extension Permission {
         install.target = self; install.action = #selector(installDefault)
         light.target = self; light.action = #selector(installLight)
         stack.addArrangedSubview(NSStackView(views: [whisperRadio, whisperState, install, light]))
-        stack.addArrangedSubview(NSStackView(views: [parakeetRadio, parakeetState]))
+        stack.addArrangedSubview(parakeetRadio)
+        stack.addArrangedSubview(parakeetState)
+        disclosure.setButtonType(.pushOnPushOff); disclosure.bezelStyle = .disclosure; disclosure.title = ""; disclosure.state = .off
+        disclosure.target = self; disclosure.action = #selector(toggleAdvanced)
+        let adv = NSStackView(views: [disclosure, NSTextField(labelWithString: "Advanced")]); adv.spacing = 4
+        stack.addArrangedSubview(adv)
+        advanced.orientation = .vertical; advanced.alignment = .leading; advanced.spacing = 8
+        let useHead = NSTextField(labelWithString: "Use a model already on this Mac"); useHead.font = .boldSystemFont(ofSize: 12)
+        scan.target = self; scan.action = #selector(scanModels)
+        choose.target = self; choose.action = #selector(chooseFolder)
+        use.target = self; use.action = #selector(useCandidate)
+        found.preferredMaxLayoutWidth = 420
+        advanced.addArrangedSubview(useHead)
+        advanced.addArrangedSubview(NSStackView(views: [scan, choose]))
+        advanced.addArrangedSubview(found)
+        advanced.addArrangedSubview(use)
+        advanced.isHidden = true
+        stack.addArrangedSubview(advanced)
         stack.addArrangedSubview(NSButton(title: "Privacy and Licences…", target: controls, action: #selector(Controls.aboutTranscription)))
 
         stack.addArrangedSubview(head("Permissions"))
@@ -64,8 +89,7 @@ extension Permission {
             stack.addArrangedSubview(NSStackView(views: [name, state, ask, open]))
         }
         window.title = "Telltale Settings"; window.contentView = stack; window.isReleasedWhenClosed = false
-        window.setContentSize(stack.fittingSize); window.center()
-        refresh()
+        refresh(); window.center()
     }
 
     func show() { refresh(); window.makeKeyAndOrderFront(nil); NSApp.activate() }
@@ -98,14 +122,47 @@ extension Permission {
         install.isEnabled = !busy && have != .small
         light.isEnabled = !busy && have == nil
         light.isHidden = have == .small
-        let pk = parakeetFolderReady(c.parakeetFolder)
-        let use = resolveTranscriber(stored: c.stored, whisper: have != nil, parakeet: pk)
+        // Parakeet is named at top level only once the user has enabled a folder under Advanced.
+        let folder = c.parakeetFolder
+        let pk = folder.map(parakeetFolderReady) ?? false
+        let choice = resolveTranscriber(stored: c.stored, whisper: have != nil, parakeet: pk)
         whisperState.stringValue = have.map { "\($0.id) installed" } ?? "not installed"
+        whisperRadio.isHidden = !pk; parakeetRadio.isHidden = folder == nil; parakeetState.isHidden = folder == nil
         whisperRadio.isEnabled = have != nil && pk      // nothing to pick between with one
-        whisperRadio.state = use == .whisper ? .on : .off
-        parakeetState.stringValue = pk ? "FluidAudio model folder found" : "model folder not found (\((c.parakeetFolder.path as NSString).abbreviatingWithTildeInPath)); Telltale does not download it"
+        whisperRadio.state = choice == .whisper ? .on : .off
         parakeetRadio.isEnabled = pk
-        parakeetRadio.state = use == .parakeet ? .on : .off
+        parakeetRadio.state = choice == .parakeet ? .on : .off
+        if let folder {
+            parakeetState.stringValue = pk ? "model in \(tilde(folder))"
+                : "model folder is gone (\(tilde(folder))); using Whisper" + (have == nil ? " once installed" : "")
+        }
+        use.isHidden = candidate == nil
+        resize()
+    }
+
+    func tilde(_ u: URL) -> String { (u.path as NSString).abbreviatingWithTildeInPath }
+    func resize() { let s = window.contentView!.fittingSize; if window.contentRect(forFrameRect: window.frame).size != s { window.setContentSize(s) } }
+
+    @objc func toggleAdvanced() { advanced.isHidden = disclosure.state != .on; resize() }
+    /// Looks only in FluidAudio's folder, and only on this click.
+    @objc func scanModels() {
+        let models = ParakeetTranscriber.defaultFolder.deletingLastPathComponent()
+        if let hit = scanForParakeet(in: models) { offer(hit) }
+        else { candidate = nil; found.stringValue = "Nothing found in \(tilde(models)). Telltale does not download models for this; Choose folder… picks one you already have."; refresh() }
+    }
+    @objc func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.message = "Choose a Parakeet v3 model folder"; panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let why = parakeetFolderProblem(url) { candidate = nil; found.stringValue = why; refresh() } else { offer(url) }
+    }
+    func offer(_ url: URL) { candidate = url; found.stringValue = "Found a Parakeet v3 model in \(tilde(url))."; refresh() }
+    @objc func useCandidate() {
+        guard let url = candidate else { return }
+        controls.parakeetFolder = url; controls.stored = .parakeet
+        candidate = nil; found.stringValue = "Using the model in \(tilde(url)) for the next recording."
+        controls.render()
     }
 
     @objc func pickWhisper() { controls.stored = .whisper; controls.render() }

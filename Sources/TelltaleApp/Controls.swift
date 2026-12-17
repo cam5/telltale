@@ -42,7 +42,8 @@ import TelltaleRecorder
     var transcriptNote: String?
     let models = modelsFolder()
     var stored: TranscriberChoice? { get { defaults.string(forKey: "transcriber").flatMap(TranscriberChoice.init(rawValue:)) } set { defaults.set(newValue?.rawValue, forKey: "transcriber") } }
-    let parakeetFolder = ParakeetTranscriber.defaultFolder
+    /// The Parakeet model folder the user enabled under Advanced; `nil` until they do. Nothing looks for one by itself.
+    var parakeetFolder: URL? { get { defaults.string(forKey: "parakeetFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } } set { defaults.set(newValue?.path, forKey: "parakeetFolder") } }
     var onRender: () -> Void = {}
 
     override init() {
@@ -216,11 +217,12 @@ import TelltaleRecorder
     /// After a recording: with a model installed, the bundle gets a transcript. Offline; nothing leaves the Mac.
     func transcribeLast(_ dir: URL) async {
         let whisper = Bundle.main.resourceURL.flatMap { installedTranscriber(resources: $0, models: models) }
-        let pk = parakeetFolderReady(parakeetFolder)
+        let folder = parakeetFolder
+        let pk = folder.map(parakeetFolderReady) ?? false
         let driver: Transcriber
         switch resolveTranscriber(stored: stored, whisper: whisper != nil, parakeet: pk) {
         case .whisper?: driver = whisper!
-        case .parakeet?: driver = ParakeetTranscriber(folder: parakeetFolder)
+        case .parakeet?: driver = ParakeetTranscriber(folder: folder!)
         case nil: return
         }
         transcribing = true; transcriptNote = nil

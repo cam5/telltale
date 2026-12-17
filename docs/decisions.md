@@ -120,5 +120,6 @@ Recorded: TEL-23.
 Decision: the transcriber choice (Whisper state and Install, Parakeet v3) and the four permissions live in one Settings window, opened from "Settings…" in the menu. The app shows in the Dock and Cmd-Tab; closing the window leaves the menu bar item running.
 Why: Cameron asked for the transcription model to have its own window, with the permissions folded in, and for the app to leave menu bar only mode (TEL-25 #30515).
 Rejected: top-level menu items (the first version of !15) and a submenu.
+Existing-model discovery (FluidAudio's Parakeet) sits under an Advanced header, collapsed, and runs only on a click: "Scan for models" reads FluidAudio's folder, "Choose folder…" takes any Parakeet v3 folder. Cameron, TEL-25 #30539. Rejected: scanning at launch, and showing Parakeet at top level.
 Settled: Cameron, TEL-25 #30515.
 Recorded: TEL-25.

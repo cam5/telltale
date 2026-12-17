@@ -140,3 +140,25 @@ private struct OneSegment: Transcriber { func transcribe(wav: URL) throws -> [Se
     try Data().write(to: dir.appendingPathComponent("parakeet_v3_vocab.json"))
     #expect(parakeetFolderReady(dir))
 }
+
+@Test func parakeetProblemIsPlainAndScanLooksOnlyInTheGivenFolder() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("telltale-test-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: root) }
+    let models = root.appendingPathComponent("Models"), other = root.appendingPathComponent("elsewhere")
+    #expect(parakeetFolderProblem(models)?.hasPrefix("There is no folder") == true)
+    #expect(scanForParakeet(in: models) == nil)
+    func fill(_ d: URL) throws {
+        try fm.createDirectory(at: d, withIntermediateDirectories: true)
+        for n in ["Encoder.mlmodelc", "Decoder.mlmodelc", "Preprocessor.mlmodelc", "JointDecisionv3.mlmodelc"] { try fm.createDirectory(at: d.appendingPathComponent(n), withIntermediateDirectories: true) }
+        try Data().write(to: d.appendingPathComponent("parakeet_v3_vocab.json"))
+    }
+    try fill(other)                                         // a model outside the folder is not found
+    try fm.createDirectory(at: models.appendingPathComponent("junk"), withIntermediateDirectories: true)
+    #expect(scanForParakeet(in: models) == nil)
+    #expect(parakeetFolderProblem(models.appendingPathComponent("junk"))?.contains("Encoder.mlmodelc") == true)
+    #expect(parakeetFolderProblem(other) == nil)
+    let hit = models.appendingPathComponent("parakeet-tdt-0.6b-v3")
+    try fill(hit)
+    #expect(scanForParakeet(in: models)?.lastPathComponent == "parakeet-tdt-0.6b-v3")
+}
