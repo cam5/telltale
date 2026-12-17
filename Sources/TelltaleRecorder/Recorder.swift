@@ -382,11 +382,17 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                          input: aInput.map { .init(uid: $0.uid, name: $0.name, selection: opt.input == nil ? "default" : "chosen") }),
             pauses: pauses, privacy: .init(redact_text: opt.redact, secure_input_keys_dropped: secureDropped, pause_hotkey: pauseHotkey),
             event_tap_incidents: tapIncidents, ledger_events: ledger.count,
-            files: (captures ? ["video.mp4"] : []) + ["ledger.jsonl", "overlay.ass", "manifest.json"])
+            files: manifestFiles(captures: captures))
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(m).write(to: URL(fileURLWithPath: opt.out + "/manifest.json"))
+        try (bundleReadme + "\n").write(toFile: opt.out + "/README.md", atomically: true, encoding: .utf8)
         warn("done: \(ledger.count) events, \(video?.frames ?? 0) frames, audio ended_early=\(early), incidents=\(aIncidents.count), buffers not accepted=\(aNotAccepted)")
     }
 }
 
 public struct Err: Error, CustomStringConvertible { public let description: String; init(_ s: String) { description = s } }
+
+/// The files the recorder lists in manifest.json: the ones it wrote (transcript.json comes later, from `transcribe`).
+public func manifestFiles(captures: Bool) -> [String] {
+    (captures ? ["video.mp4"] : []) + ["ledger.jsonl", "overlay.ass", "README.md", "manifest.json"]
+}

@@ -20,7 +20,10 @@ session-<id>/
   transcript.json    sentence-level timestamps
   overlay.ass        subtitle track GENERATED FROM the ledger (keys, clicks, drags)
   manifest.json      clock anchor, display geometry, scale factor, app/versions
+  README.md          agent-facing guide to the files above; same text as skills/telltale/SKILL.md
 ```
+The guide's one source is `docs/bundle-readme.md`; `scripts/gen-bundle-readme.sh` generates the
+recorder's copy and the skill, and a test fails if either is stale (TEL-27).
 
 Ledger event, minimum fields:
 ```
