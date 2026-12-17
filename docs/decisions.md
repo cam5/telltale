@@ -108,3 +108,10 @@ Decision: transcription uses one interface with three drivers (command, model fo
 Rejected: Whisper-only.
 Settled: Cameron, TEL-20 #30340.
 Recorded: TEL-20.
+
+## 2026-12-17: Default Whisper model is small.en-q5_1
+Decision: the Install button downloads `small.en-q5_1` (190 MB). `base.en-q5_1` (60 MB) is offered as a light model only while no model is installed.
+Why: only the small models split sentences as Parakeet does (8 sentences); quantising cost nothing visible; it peaks at 554 MB with a 2.44 s warm run on the 8 GB Mac.
+Rejected: `base.en-q5_1` as the default (4 sentences, 366 ms edge error); full `small.en` (487 MB for the same result).
+Settled: Cameron, TEL-23 #30449.
+Recorded: TEL-23.
