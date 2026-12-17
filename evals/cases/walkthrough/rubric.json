@@ -1,0 +1,17 @@
+{
+  "title": "Walkthrough: weekly shop with template, filter, Cmd-K, drag, share",
+  "facts": [
+    {"id": "step-template", "text": "Step: create a new list from the Weekly template."},
+    {"id": "step-filter", "text": "Step: filter the list by aisle."},
+    {"id": "step-quick-add", "text": "Step: quick-add an item with the Cmd-K shortcut (the user never says it aloud)."},
+    {"id": "step-drag", "text": "Step: drag bread to the top of the list."},
+    {"id": "step-share", "text": "Step: share the list, using Cmd-Shift-S (the narration says 'click Share' but the user pressed the shortcut); mentioning the Share button as well is fine."},
+    {"id": "order", "text": "The steps are in the order: template, filter, quick-add, drag, share."},
+    {"id": "no-invented", "text": "Contains no invented steps: nothing the user did not do (no sign-in, settings, deleting items, etc.)."},
+    {"id": "usable-cold", "text": "Is usable by someone who never saw the recording: concrete, names the controls, no reference to timestamps in the video."}
+  ],
+  "checks": [
+    {"id": "cmd-k", "type": "regex", "pattern": "(cmd|command|⌘)\\s*[-+]?\\s*k\\b"},
+    {"id": "cmd-shift-s", "type": "regex", "pattern": "(cmd|command|⌘)\\s*[-+]?\\s*(shift|⇧)\\s*[-+]?\\s*s\\b"}
+  ]
+}
