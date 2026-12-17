@@ -366,7 +366,6 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let w = opt.screen ? vw : 1920, h = opt.screen ? vh : 1080
         try ledgerJSONL(ledger).write(toFile: opt.out + "/ledger.jsonl", atomically: true, encoding: .utf8)
         try makeASS(ledger, width: w, height: h).write(toFile: opt.out + "/overlay.ass", atomically: true, encoding: .utf8)
-        try bundleReadme.write(toFile: opt.out + "/README.md", atomically: true, encoding: .utf8)
 
         let lastOff = aLastNs == 0 ? -1 : Int(off(aLastNs).rounded())
         let span = aLastNs > aFirstNs ? Int(Double(aLastNs - aFirstNs) / 1e6) : 0
@@ -383,7 +382,7 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                          input: aInput.map { .init(uid: $0.uid, name: $0.name, selection: opt.input == nil ? "default" : "chosen") }),
             pauses: pauses, privacy: .init(redact_text: opt.redact, secure_input_keys_dropped: secureDropped, pause_hotkey: pauseHotkey),
             event_tap_incidents: tapIncidents, ledger_events: ledger.count,
-            files: (captures ? ["video.mp4"] : []) + ["ledger.jsonl", "overlay.ass", "manifest.json", "README.md"])
+            files: manifestFiles(captures: captures))
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(m).write(to: URL(fileURLWithPath: opt.out + "/manifest.json"))
         try (bundleReadme + "\n").write(toFile: opt.out + "/README.md", atomically: true, encoding: .utf8)

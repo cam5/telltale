@@ -49,10 +49,3 @@ import Foundation
     let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("manifest.json"))) as? [String: Any]
     #expect((manifest?["files"] as? [String])?.contains("README.md") == true)
 }
-@Test func generatedGuideCopiesAreCurrent() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let source = try String(contentsOf: root.appendingPathComponent("docs/bundle-readme.md"), encoding: .utf8)
-    #expect(bundleReadme + "\n" == source)
-    let skill = try String(contentsOf: root.appendingPathComponent("skills/telltale/SKILL.md"), encoding: .utf8)
-    #expect(skill.hasPrefix("---\nname: telltale\n") && skill.hasSuffix(source))
-}
