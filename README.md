@@ -14,6 +14,7 @@ python3 -I scripts/test-stop.py                  # release build stops on SIGINT
 telltale record --out DIR [--duration S] [--redact-text] [--input UID-OR-NAME | --no-mic] [--no-screen]
 telltale devices                                 # audio inputs: UID and name, * marks the system default
 telltale overlay DIR [--mouse-delay-ms N] [--out FILE]   # regenerate overlay.ass from ledger.jsonl
+telltale transcribe DIR --wav FILE [--settings FILE]      # merge a command-line transcriber's sentences into the bundle
 ```
 
 `record` needs Screen Recording, Input Monitoring and Microphone for the app you run it from.
@@ -29,6 +30,14 @@ the audio ends there with a `device_lost` incident and screen and events go on; 
 With Accessibility granted too, each click and drag carries a `target` read from the element under the pointer at the
 press: `{"role","title","app","window"}`. A field's content is never read. Static
 text is: it is its own title, unless `--redact-text`. `target` is null when the app does not answer within 0.5 s.
+
+`transcribe` runs the command in `~/Library/Application Support/Telltale/settings.json`
+(`{"transcriber": {"command": "...", "args": [...]}}`; `{wav}` is the 16 kHz mono WAV, `{out}` a file prefix the tool
+writes `.json`, `.vtt` or `.srt` to, and with no `{out}` the result is read from stdout). It reads whisper.cpp JSON,
+Telltale JSON (`start`, `end`, `text`, optional `words`, in seconds), SRT and VTT. Segments become one `speech.segment`
+per sentence in `ledger.jsonl` (`text`, `t_video_ms` = start, `duration_ms`) and `transcript.json`, and each sentence's
+edges are snapped inward to where the WAV is voiced. `scripts/transcribe-check.sh` measures this against `say` speech
+with known timings; whisper.cpp needs `--vad -vm <silero model>` for usable timings (see the TEL-21 report).
 
 `scripts/target-session.sh` checks targets on Calculator with synthetic input. `axprobe` (built with the package) times
 the reads against an unseen window of its own.

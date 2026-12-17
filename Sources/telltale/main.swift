@@ -8,6 +8,10 @@ usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input U
        telltale devices            list the audio inputs: UID and name, * marks the system default
        telltale overlay DIR [--mouse-delay-ms N] [--out FILE]
                                    regenerate DIR/overlay.ass (or FILE) from DIR/ledger.jsonl
+       telltale transcribe DIR --wav FILE [--settings FILE | --command EXE --arg ARG ...]
+                                   run the transcriber on a 16 kHz mono WAV and merge sentences into DIR/ledger.jsonl
+                                   and DIR/transcript.json. Settings: {"transcriber": {"command": EXE, "args": [...]}}
+                                   with {wav} and {out} in the args; default ~/Library/Application Support/Telltale/settings.json
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
 """
 var args = Array(CommandLine.arguments.dropFirst())
@@ -36,6 +40,41 @@ case "overlay":
     let man = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/manifest.json"))) as! [String: Any]
     let v = man["video"] as! [String: Any]
     try makeASS(ev, width: v["width"] as! Int, height: v["height"] as! Int, mouseDelayMs: delay).write(toFile: out, atomically: true, encoding: .utf8)
+case "transcribe":
+    guard let dir = args.first else { print(usage); exit(2) }
+    var wav: String?, settings = NSHomeDirectory() + "/Library/Application Support/Telltale/settings.json"
+    var command: String?, targs: [String] = []
+    var j = 1
+    while j < args.count {
+        guard j + 1 < args.count else { print(usage); exit(2) }
+        switch args[j] {
+        case "--wav": wav = args[j + 1]
+        case "--settings": settings = args[j + 1]
+        case "--command": command = args[j + 1]
+        case "--arg": targs.append(args[j + 1])
+        default: print(usage); exit(2)
+        }
+        j += 2
+    }
+    guard let wav else { print(usage); exit(2) }
+    do {
+        if command == nil {
+            let o = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: settings))) as? [String: Any]
+            guard let t = o?["transcriber"] as? [String: Any], let c = t["command"] as? String else { throw TranscribeError("\(settings) has no transcriber.command") }
+            command = c; targs = t["args"] as? [String] ?? []
+        }
+        let t0 = nowNs()
+        let sentences = snapToSpeech(splitSentences(try CommandTranscriber(command: command!, args: targs).transcribe(wav: URL(fileURLWithPath: wav))),
+                                     wav: try Data(contentsOf: URL(fileURLWithPath: wav)))
+        warn(String(format: "transcribed %d sentences in %.1f s", sentences.count, Double(nowNs() - t0) / 1e9))
+        let man = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/manifest.json"))) as! [String: Any]
+        let anchor = (man["anchor"] as! [String: Any])["wall_epoch_ms"] as! NSNumber
+        let clock = SessionClock(anchorEpochMs: anchor.int64Value, videoStartMs: ((man["video"] as! [String: Any])["start_offset_ms"] as! NSNumber).doubleValue)
+        let text = try String(contentsOfFile: dir + "/ledger.jsonl", encoding: .utf8)
+        let old = try text.split(separator: "\n").map { try JSONDecoder().decode(LedgerEvent.self, from: Data($0.utf8)) }
+        try ledgerJSONL(mergeSpeech(into: old, sentences: sentences, clock: clock)).write(toFile: dir + "/ledger.jsonl", atomically: true, encoding: .utf8)
+        try transcriptJSON(sentences).write(toFile: dir + "/transcript.json", atomically: true, encoding: .utf8)
+    } catch { warn("transcribe failed: \(error)"); exit(1) }
 case "record":
     var o = Options()
     var wanted: String?
