@@ -1,5 +1,5 @@
 import AppKit
-import TelltaleRecorder   // the same Recorder the CLI uses; TEL-16 adds the controls
+import TelltaleRecorder
 
 /// One row per permission: its name, whether it is granted, and a button that asks for it.
 @MainActor final class Rows: NSObject, NSApplicationDelegate {
@@ -7,6 +7,7 @@ import TelltaleRecorder   // the same Recorder the CLI uses; TEL-16 adds the con
     var labels: [Permission: NSTextField] = [:]
     var buttons: [Permission: NSButton] = [:]
     var timer: Timer?
+    var controls: Controls!
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let stack = NSStackView()
@@ -26,13 +27,18 @@ import TelltaleRecorder   // the same Recorder the CLI uses; TEL-16 adds the con
         window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Telltale"; window.contentView = stack; window.isReleasedWhenClosed = false
         window.setContentSize(stack.fittingSize); window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        controls = Controls()
+        controls.showPermissions = { [unowned self] in self.window.makeKeyAndOrderFront(nil); NSApp.activate() }
+        // Opens on launch only while something is missing; the menu's "Permissions…" opens it any time.
+        if !Permission.allCases.allSatisfy(\.granted) { controls.showPermissions() }
         refresh()
         // A grant is made in System Settings, not here: poll so the row changes without a relaunch.
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated { self.refresh() } }
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        controls.shouldTerminateNow() ? .terminateNow : .terminateLater
+    }
     func refresh() {
         for p in Permission.allCases {
             let ok = p.granted
@@ -50,6 +56,6 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = Rows()
     app.delegate = delegate
-    app.setActivationPolicy(.regular)   // LSUIElement in Info.plist keeps it out of the Dock
+    app.setActivationPolicy(.accessory)   // a menu bar app: no Dock icon (LSUIElement says the same)
     app.run()
 }

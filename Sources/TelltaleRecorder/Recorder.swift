@@ -55,6 +55,9 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     var inputUnit: AUAudioUnit?              // set with a chosen input only: says which device the engine is on
     var watchdog: DispatchSourceTimer?
     public var durationTimer: DispatchSourceTimer?
+    /// Called on the main thread each time pause changes, from the hotkey or from `pause()`/`resume()`.
+    public var onPauseChange: ((Bool) -> Void)?
+    public var isPaused: Bool { lock.withLock { paused } }
 
     public init(_ o: Options) { opt = o }
 
@@ -302,10 +305,25 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if !p { resumedNs = anchor.ns + UInt64(max(0, t) * 1e6) }
         lock.unlock()
         targets?.setPaused(p)
+        onPauseChange?(p)
         if p { pauseStart = t; warn("paused") } else { pauses.append(Pause(start_ms: Int(pauseStart ?? t), end_ms: Int(t))); pauseStart = nil; warn("resumed") }
     }
 
+    /// The same toggle as the hotkey, for a menu. Main thread only, like the tap.
+    public func pause() { if !isPaused { togglePause(nowOff()) } }
+    public func resume() { if isPaused { togglePause(nowOff()) } }
+
     // MARK: stop
+    /// Undoes a `start()` that threw part-way, or gave up: stops whatever capture is already running and writes no bundle.
+    public func abort() async {
+        watchdog?.cancel(); frameTimer?.cancel()
+        lock.withLock { finishing = true }
+        if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
+        stopAudioEngine()
+        try? await stream?.stopCapture()
+        videoQueue.sync {}
+        if let w = writer, w.status == .writing { w.cancelWriting() }
+    }
     /// Stops the engine whatever ended the audio: `format_changed` from `configChanged` leaves it running with the
     /// mic open, and an app that outlives the session would keep the mic indicator on. Both calls are no-ops when the
     /// engine is already stopped and the tap already removed.
