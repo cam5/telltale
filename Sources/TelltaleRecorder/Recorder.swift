@@ -57,6 +57,8 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     public var durationTimer: DispatchSourceTimer?
     /// Called on the main thread each time pause changes, from the hotkey or from `pause()`/`resume()`.
     public var onPauseChange: ((Bool) -> Void)?
+    /// Peak level of the buffers this recorder takes from the mic: the menu's meter reads it, so there is no second tap.
+    public let level = LevelTracker()
     public var isPaused: Bool { lock.withLock { paused } }
 
     public init(_ o: Options) { opt = o }
@@ -197,6 +199,9 @@ public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func audioBuffer(_ buf: AVAudioPCMBuffer, _ t: AVAudioTime) {
         let ns = machToNs(t.hostTime)
+        if let ch = buf.floatChannelData, buf.frameLength > 0 {
+            level.add(peak: peakSample(ch[0], count: Int(buf.frameLength)), seconds: Double(buf.frameLength) / buf.format.sampleRate)
+        }
         // Until the watchdog puts the engine back, a buffer from any other device is written as silence.
         let otherMic = inputUnit.map { $0.deviceID != opt.input?.id } ?? false
         lock.lock(); defer { lock.unlock() }
