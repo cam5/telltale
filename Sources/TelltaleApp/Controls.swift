@@ -32,6 +32,19 @@ import TelltaleRecorder
     let folder = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let openLast = NSMenuItem(title: "Open Last Bundle in Finder", action: #selector(openLastBundle), keyEquivalent: "")
 
+    // Transcription: the Install button, its progress and the last transcript's outcome.
+    enum Install: Equatable { case idle, downloading(WhisperModel, Int), failed(WhisperModel, String) }
+    var install = Install.idle { didSet { render() } }
+    var transcribing = false { didSet { render() } }
+    var transcriptNote: String?
+    let models = modelsFolder()
+    let tMenu = NSMenu()
+    let tItem = NSMenuItem(title: "Transcription", action: nil, keyEquivalent: "")
+    let tStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let tInstall = NSMenuItem(title: "", action: #selector(installDefault), keyEquivalent: "")
+    let tLight = NSMenuItem(title: "", action: #selector(installLight), keyEquivalent: "")
+    let tAbout = NSMenuItem(title: "Privacy and Licences…", action: #selector(aboutTranscription), keyEquivalent: "")
+
     override init() {
         super.init()
         last = latestBundle(in: root)
@@ -45,6 +58,10 @@ import TelltaleRecorder
         m.addItem(folder)
         openLast.target = self; m.addItem(openLast)
         m.addItem(.separator())
+        tMenu.autoenablesItems = false; tItem.submenu = tMenu
+        tStatus.isEnabled = false; tMenu.addItem(tStatus); tMenu.addItem(tInstall); tMenu.addItem(tLight); tMenu.addItem(.separator()); tMenu.addItem(tAbout)
+        for i in [tInstall, tLight, tAbout] { i.target = self }
+        m.addItem(tItem)
         let perms = NSMenuItem(title: "Permissions…", action: #selector(permissions), keyEquivalent: ""); perms.target = self
         m.addItem(perms)
         let q = NSMenuItem(title: "Quit Telltale", action: #selector(quit), keyEquivalent: "q"); q.target = self
@@ -70,6 +87,28 @@ import TelltaleRecorder
         micItem.title = "Microphone: " + inputTitle()
         meter.isHidden = !resolution.mic
         meter.title = meterLine()
+        renderTranscription()
+    }
+    func renderTranscription() {
+        let have = WhisperModel.installed(in: models)
+        let busy: Bool
+        switch install {
+        case .downloading(let m, let pct): busy = true; tStatus.title = "Downloading \(m.id): \(pct)%"
+        case .failed(let m, let why): busy = false; tStatus.title = "Install of \(m.id) failed: \(why)"
+        case .idle:
+            busy = false
+            tStatus.title = transcribing ? "Transcribing the last recording…"
+                : transcriptNote ?? (have.map { "\($0.id) is installed; recordings get a transcript" } ?? "No model installed: recordings have no transcript")
+        }
+        func label(_ m: WhisperModel, _ light: Bool) -> String {
+            let mb = Int((Double(m.bytes) / 1e6).rounded())
+            if case .failed(let f, _) = install, f == m { return "Retry install of \(m.id) (\(mb) MB)" }
+            return have == m ? "\(m.id) installed" : "Install \(light ? "light model " : "")\(m.id) (\(mb) MB)"
+        }
+        tInstall.title = label(.small, false); tLight.title = label(.base, true)
+        tInstall.isEnabled = !busy && have != .small; tLight.isEnabled = !busy && have == nil
+        tLight.isHidden = have == .small
+        tItem.title = "Transcription"
     }
     func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
 
@@ -167,14 +206,57 @@ import TelltaleRecorder
     func finish() async {
         guard let r = recorder, state.canStop else { return }
         state = .stopping
+        var done: URL?
         do {
             try await r.stop()
-            last = current
+            last = current; done = current
         } catch {
             alert("Telltale could not finish the bundle", "\(error)\n\nWhat was written is in \(current?.path ?? "?").")
         }
         recorder = nil; current = nil; state = .idle
+        if let done { await transcribeLast(done) }     // the menu is free meanwhile; quitting waits for it
         if quitWhenDone { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
+
+    // MARK: transcription
+    @objc func installDefault() { startInstall(.small) }
+    @objc func installLight() { startInstall(.base) }
+    /// The only network call Telltale makes: it runs only from these two menu items.
+    func startInstall(_ m: WhisperModel) {
+        guard install == .idle || { if case .failed = install { return true }; return false }() else { return }
+        install = .downloading(m, 0)
+        let installer = ModelInstaller(model: m, folder: models) { [weak self] done, total in
+            let pct = Int(Double(done) / Double(max(total, 1)) * 100)
+            DispatchQueue.main.async { MainActor.assumeIsolated { if case .downloading(let cur, let old) = self?.install, cur == m, pct != old { self?.install = .downloading(m, pct) } } }
+        }
+        Task {
+            do { try await installer.install(); install = .idle; transcriptNote = nil }
+            catch { install = .failed(m, "\(error)"); warn("install \(m.id): \(error)") }
+        }
+    }
+    /// After a recording: with a model installed, the bundle gets a transcript. Offline; nothing leaves the Mac.
+    func transcribeLast(_ dir: URL) async {
+        guard let res = Bundle.main.resourceURL, let driver = installedTranscriber(resources: res, models: models) else { return }
+        transcribing = true; transcriptNote = nil
+        do {
+            let n = try await Task.detached { try await transcribeBundle(dir, driver: driver) }.value
+            transcriptNote = "Last recording: \(n) sentences in transcript.json"
+        } catch { transcriptNote = "Transcription failed: \(error)"; warn("transcribe: \(error)") }
+        transcribing = false
+    }
+    @objc func aboutTranscription() {
+        let a = NSAlert(); a.messageText = "Transcription: privacy and licences"
+        a.informativeText = """
+        Install Whisper downloads one model file from huggingface.co, only when you click it. That download is the only network call Telltale makes. \
+        No recording, transcript or metadata is ever sent anywhere, and there is no telemetry. Transcription runs on this Mac.
+
+        The file is checked against a published SHA-256 checksum; one that does not match is deleted. Models are kept in \
+        ~/Library/Application Support/Telltale/models.
+
+        whisper.cpp, (c) 2023-2026 The ggml authors, MIT licence. Whisper models, (c) 2022 OpenAI, MIT licence, in the \
+        ggml format published by the whisper.cpp author. Silero VAD, (c) Silero Team, MIT licence. Full texts: NOTICES.md.
+        """
+        NSApp.activate(); a.runModal()
     }
 
     @objc func openLastBundle() {

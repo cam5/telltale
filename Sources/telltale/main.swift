@@ -14,8 +14,12 @@ usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input U
                                    and DIR/transcript.json. Settings: {"transcriber": {"command": EXE, "args": [...]}}
                                    with {wav} and {out} in the args, or {"transcriber": {"model": "parakeet", "path": FOLDER}} (path optional: FluidAudio's
                                    shared Parakeet v3 folder; never downloads); default ~/Library/Application Support/Telltale/settings.json
+       telltale install-model [small.en-q5_1 | base.en-q5_1] [--folder DIR]
+                                   what the app's Install button does: download the model (the only network call), check its
+                                   SHA-256, and keep it in ~/Library/Application Support/Telltale/models only if it matches
 Recording starts when this command starts and ends on Ctrl-C, SIGTERM or --duration. Nothing is sent over a network.
 """
+final class Box: @unchecked Sendable { var next = 0 }
 var args = Array(CommandLine.arguments.dropFirst())
 guard let cmd = args.first else { print(usage); exit(2) }
 args.removeFirst()
@@ -88,6 +92,24 @@ case "transcribe":
         try ledgerJSONL(mergeSpeech(into: old, sentences: sentences, clock: clock)).write(toFile: dir + "/ledger.jsonl", atomically: true, encoding: .utf8)
         try transcriptJSON(sentences).write(toFile: dir + "/transcript.json", atomically: true, encoding: .utf8)
     } catch { warn("transcribe failed: \(error)"); exit(1) }
+case "install-model":
+    var id = WhisperModel.small.id, folder = modelsFolder()
+    var j = 0
+    while j < args.count {
+        if args[j] == "--folder", j + 1 < args.count { folder = URL(fileURLWithPath: args[j + 1]); j += 2 } else { id = args[j]; j += 1 }
+    }
+    guard let model = WhisperModel.all.first(where: { $0.id == id }) else { print(usage); exit(2) }
+    let t0 = nowNs(), tick = Box()
+    let inst = ModelInstaller(model: model, folder: folder) { done, total in
+        let pct = Int(Double(done) / Double(max(total, 1)) * 100)
+        if pct >= tick.next { tick.next = pct + 10; warn("\(pct)% (\(done / 1_000_000) MB)") }
+    }
+    let sem = DispatchSemaphore(value: 0)
+    Task {
+        do { try await inst.install(); warn(String(format: "installed %@ in %.1f s", model.fileName, Double(nowNs() - t0) / 1e9)); exit(0) }
+        catch { warn("install failed: \(error)"); exit(1) }
+    }
+    sem.wait()
 case "record":
     var o = Options()
     var wanted: String?

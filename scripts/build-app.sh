@@ -19,8 +19,10 @@ STAGE="$BUILD/Telltale.app"
 rm -rf "$STAGE"; mkdir -p "$STAGE/Contents/MacOS"
 cp "$BUILD/release/TelltaleApp" "$STAGE/Contents/MacOS/Telltale"
 cp app/Info.plist "$STAGE/Contents/Info.plist"
+scripts/fetch-whisper-tools.sh "$STAGE/Contents/Resources" "$BUILD/whisper-tools"
 
 security unlock-keychain -p "$(cat "$KCPASS")" "$KC"
+codesign --force --sign "$NAME" --keychain "$KC" --identifier io.github.cam5.telltale.whisper-cli "$STAGE/Contents/Resources/whisper-cli"
 codesign --force --sign "$NAME" --keychain "$KC" --identifier io.github.cam5.telltale "$STAGE"
 codesign --verify --strict "$STAGE"
 
