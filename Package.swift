@@ -8,8 +8,12 @@ let package = Package(
     targets: [
         // Logic the tests can reach: raw events -> ledger, ledger -> overlay.ass, the audio append, timers. No capture.
         .target(name: "TelltaleCore"),
+        // The recorder, its clock and its manifest: one copy, used by the CLI and by Telltale.app.
+        .target(name: "TelltaleRecorder", dependencies: ["TelltaleCore"]),
         // CLI: `telltale record` and `telltale overlay`.
-        .executableTarget(name: "telltale", dependencies: ["TelltaleCore"]),
+        .executableTarget(name: "telltale", dependencies: ["TelltaleCore", "TelltaleRecorder"]),
+        // Telltale.app: assembled and signed by scripts/build-app.sh. Shows the four permissions; no recording controls yet.
+        .executableTarget(name: "TelltaleApp", dependencies: ["TelltaleRecorder"]),
         // Test fixtures for the M1 overlay check; not part of the product.
         .executableTarget(name: "synth", dependencies: ["TelltaleCore"]),
         .executableTarget(name: "overlaycheck"),
@@ -17,7 +21,7 @@ let package = Package(
         .executableTarget(name: "axprobe", dependencies: ["TelltaleCore"]),
         // Drives Calculator for the target test session; not part of the product.
         .executableTarget(name: "axsession", dependencies: ["TelltaleCore"]),
-        .testTarget(name: "TelltaleCoreTests", dependencies: ["TelltaleCore"]),
+        .testTarget(name: "TelltaleCoreTests", dependencies: ["TelltaleCore", "TelltaleRecorder"]),
     ],
     swiftLanguageModes: [.v5]
 )

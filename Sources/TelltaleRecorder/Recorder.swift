@@ -7,18 +7,19 @@ import Carbon.HIToolbox
 import AppKit
 import TelltaleCore
 
-struct Options {
-    var out = ""
-    var duration: Double?
-    var redact = false
-    var mic = true
-    var screen = true
-    var input: AudioInputDevice?            // chosen with --input; nil records the system default
+public struct Options {
+    public init() {}
+    public var out = ""
+    public var duration: Double?
+    public var redact = false
+    public var mic = true
+    public var screen = true
+    public var input: AudioInputDevice?            // chosen with --input; nil records the system default
 }
 
 let pauseHotkey = "ctrl+opt+cmd+p"
 
-final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
+public final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let opt: Options
     var captures: Bool { opt.screen || opt.mic }   // false: a session with no video.mp4
     let anchor = Anchor()
@@ -53,15 +54,15 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     var aInput: AudioInputDevice?            // the input recorded, for the manifest
     var inputUnit: AUAudioUnit?              // set with a chosen input only: says which device the engine is on
     var watchdog: DispatchSourceTimer?
-    var durationTimer: DispatchSourceTimer?
+    public var durationTimer: DispatchSourceTimer?
 
-    init(_ o: Options) { opt = o }
+    public init(_ o: Options) { opt = o }
 
     func off(_ ns: UInt64) -> Double { anchor.ms(ns) }
     func nowOff() -> Double { off(nowNs()) }
 
     // MARK: start
-    func start() async throws {
+    public func start() async throws {
         if opt.mic { try selectInput() }         // first: a device that cannot be used stops here, with nothing written
         try FileManager.default.createDirectory(atPath: opt.out, withIntermediateDirectories: true)
         guard captures else {
@@ -121,7 +122,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     // MARK: video
-    func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+    public func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sb.isValid, let video,
               let att = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let st = att[.status] as? Int, st == SCFrameStatus.complete.rawValue else { return }
@@ -134,7 +135,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if paused || finishing { return }
         video.add(sb)
     }
-    func stream(_ s: SCStream, didStopWithError error: Error) { lock.withLock { tapIncidents.append("video stream stopped: \(error.localizedDescription)") } }
+    public func stream(_ s: SCStream, didStopWithError error: Error) { lock.withLock { tapIncidents.append("video stream stopped: \(error.localizedDescription)") } }
 
     // MARK: audio
     func selectInput() throws {
@@ -305,12 +306,19 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     // MARK: stop
-    func stop() async throws {
+    /// Stops the engine whatever ended the audio: `format_changed` from `configChanged` leaves it running with the
+    /// mic open, and an app that outlives the session would keep the mic indicator on. Both calls are no-ops when the
+    /// engine is already stopped and the tap already removed.
+    func stopAudioEngine() {
+        guard opt.mic else { return }
+        engine.stop(); engine.inputNode.removeTap(onBus: 0)
+    }
+    public func stop() async throws {
         let stopNs = nowNs(); let stopOff = off(stopNs)
         watchdog?.cancel(); frameTimer?.cancel()
         lock.withLock { finishing = true }
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
-        if opt.mic, inputUnit == nil || !lock.withLock({ aDead }) { engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+        stopAudioEngine()
         try? await stream?.stopCapture()
         if let p = pauseStart { pauses.append(Pause(start_ms: Int(p), end_ms: Int(stopOff))) }
         let startNs = lock.withLock { sessionStartNs } ?? stopNs
@@ -358,4 +366,4 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
-struct Err: Error, CustomStringConvertible { let description: String; init(_ s: String) { description = s } }
+public struct Err: Error, CustomStringConvertible { public let description: String; init(_ s: String) { description = s } }

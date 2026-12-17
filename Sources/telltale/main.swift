@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import TelltaleCore
+import TelltaleRecorder
 
 let usage = """
 usage: telltale record --out DIR [--duration SECONDS] [--redact-text] [--input UID-OR-NAME | --no-mic] [--no-screen]
