@@ -13,7 +13,7 @@ import TelltaleRecorder
     var current: URL?
     var last: URL?
     var quitWhenDone = false
-    var showPermissions: () -> Void = {}
+    var showSettings: () -> Void = {}
 
     // Audio input: the choice is stored by UID; the meter reads the preview before a recording and the recorder during one.
     let defaults = UserDefaults.standard
@@ -41,17 +41,9 @@ import TelltaleRecorder
     var transcribing = false { didSet { render() } }
     var transcriptNote: String?
     let models = modelsFolder()
-    let tMenu = NSMenu()
-    let tItem = NSMenuItem(title: "Transcription", action: nil, keyEquivalent: "")
-    let tStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    let tInstall = NSMenuItem(title: "", action: #selector(installDefault), keyEquivalent: "")
-    let tLight = NSMenuItem(title: "", action: #selector(installLight), keyEquivalent: "")
-    // The choice, one level up: Whisper's state and Install, and Parakeet, each a menu item that picks it.
     var stored: TranscriberChoice? { get { defaults.string(forKey: "transcriber").flatMap(TranscriberChoice.init(rawValue:)) } set { defaults.set(newValue?.rawValue, forKey: "transcriber") } }
     let parakeetFolder = ParakeetTranscriber.defaultFolder
-    let wItem = NSMenuItem(title: "", action: #selector(whisperItem), keyEquivalent: "")
-    let pItem = NSMenuItem(title: "", action: #selector(pickParakeet), keyEquivalent: "")
-    let tAbout = NSMenuItem(title: "Privacy and Licences…", action: #selector(aboutTranscription), keyEquivalent: "")
+    var onRender: () -> Void = {}
 
     override init() {
         super.init()
@@ -66,13 +58,8 @@ import TelltaleRecorder
         m.addItem(folder)
         openLast.target = self; m.addItem(openLast)
         m.addItem(.separator())
-        for i in [wItem, pItem] { i.target = self; m.addItem(i) }
-        tMenu.autoenablesItems = false; tItem.submenu = tMenu
-        tStatus.isEnabled = false; tMenu.addItem(tStatus); tMenu.addItem(tInstall); tMenu.addItem(tLight); tMenu.addItem(.separator()); tMenu.addItem(tAbout)
-        for i in [tInstall, tLight, tAbout] { i.target = self }
-        m.addItem(tItem)
-        let perms = NSMenuItem(title: "Permissions…", action: #selector(permissions), keyEquivalent: ""); perms.target = self
-        m.addItem(perms)
+        let settings = NSMenuItem(title: "Settings…", action: #selector(settingsItem), keyEquivalent: ","); settings.target = self
+        m.addItem(settings)
         let q = NSMenuItem(title: "Quit Telltale", action: #selector(quit), keyEquivalent: "q"); q.target = self
         m.addItem(q)
         item.menu = m
@@ -96,50 +83,8 @@ import TelltaleRecorder
         micItem.title = "Microphone: " + inputTitle()
         meter.isHidden = !resolution.mic
         meter.title = meterLine()
-        renderTranscription()
+        onRender()
     }
-    func renderTranscription() {
-        let have = WhisperModel.installed(in: models)
-        let busy: Bool
-        switch install {
-        case .downloading(let m, let pct): busy = true; tStatus.title = "Downloading \(m.id): \(pct)%"
-        case .failed(let m, let why): busy = false; tStatus.title = "Install of \(m.id) failed: \(why)"
-        case .idle:
-            busy = false
-            tStatus.title = transcribing ? "Transcribing the last recording…"
-                : transcriptNote ?? (have.map { "\($0.id) is installed; recordings get a transcript" } ?? "No model installed: recordings have no transcript")
-        }
-        func label(_ m: WhisperModel, _ light: Bool) -> String {
-            let mb = Int((Double(m.bytes) / 1e6).rounded())
-            if case .failed(let f, _) = install, f == m { return "Retry install of \(m.id) (\(mb) MB)" }
-            return have == m ? "\(m.id) installed" : "Install \(light ? "light model " : "")\(m.id) (\(mb) MB)"
-        }
-        tInstall.title = label(.small, false); tLight.title = label(.base, true)
-        tInstall.isEnabled = !busy && have != .small; tLight.isEnabled = !busy && have == nil
-        tLight.isHidden = have == .small
-        tItem.title = "More Transcription Options"
-        // Top level: Whisper (install or pick) and Parakeet (pick; never downloaded).
-        let pk = parakeetFolderReady(parakeetFolder)
-        let use = resolveTranscriber(stored: stored, whisper: have != nil, parakeet: pk)
-        switch install {
-        case .downloading(let m, let pct): wItem.title = "Whisper: downloading \(m.id), \(pct)%"; wItem.isEnabled = false
-        case .failed(let m, _): wItem.title = "Whisper: install failed. Retry install of \(m.id)"; wItem.isEnabled = true
-        case .idle:
-            if let h = have { wItem.title = "Whisper (\(h.id))"; wItem.isEnabled = pk }   // nothing to pick between with one
-            else { wItem.title = "Install Whisper (\(Int((Double(WhisperModel.small.bytes) / 1e6).rounded())) MB download)"; wItem.isEnabled = true }
-        }
-        wItem.state = use == .whisper ? .on : .off
-        pItem.title = pk ? "Parakeet v3 (FluidAudio model folder)" : "Parakeet v3: model folder not found"
-        pItem.isEnabled = pk; pItem.state = use == .parakeet ? .on : .off
-        pItem.toolTip = pk ? nil : "Looked in \((parakeetFolder.path as NSString).abbreviatingWithTildeInPath). Telltale does not download it."
-    }
-    /// Whisper's top-level item installs when no model is there (or a retry is due) and otherwise picks Whisper.
-    @objc func whisperItem() {
-        if WhisperModel.installed(in: models) == nil { startInstall(.small) }
-        else if case .failed(let m, _) = install { startInstall(m) }
-        else { stored = .whisper; render() }
-    }
-    @objc func pickParakeet() { stored = .parakeet; render() }
     func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
 
     // MARK: audio input
@@ -154,7 +99,7 @@ import TelltaleRecorder
     /// The recorder's own buffers during a recording, the preview's otherwise.
     func meterLine() -> String {
         if let r = recorder { return meterText(r.level.state) }
-        if !Permission.microphone.granted { return "Level: Microphone is not granted (Permissions…)" }
+        if !Permission.microphone.granted { return "Level: Microphone is not granted (Settings…)" }
         if case .notConnected = resolution { return "Level: input not connected; pick another" }
         return menuOpen ? meterText(preview.level.state) : "Level: shown while this menu is open"
     }
@@ -255,9 +200,7 @@ import TelltaleRecorder
     }
 
     // MARK: transcription
-    @objc func installDefault() { startInstall(.small) }
-    @objc func installLight() { startInstall(.base) }
-    /// The only network call Telltale makes: it runs only from these two menu items.
+    /// The only network call Telltale makes: it runs only from the Install buttons in the Settings window.
     func startInstall(_ m: WhisperModel) {
         guard install == .idle || { if case .failed = install { return true }; return false }() else { return }
         install = .downloading(m, 0)
@@ -306,7 +249,7 @@ import TelltaleRecorder
         guard let u = last ?? latestBundle(in: root) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([u])
     }
-    @objc func permissions() { showPermissions() }
+    @objc func settingsItem() { showSettings() }
     @objc func quit() { NSApp.terminate(nil) }
 
     /// Quit while recording: stop first, then let the app go. Returns whether to terminate now.
