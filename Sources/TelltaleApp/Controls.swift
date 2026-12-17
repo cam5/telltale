@@ -21,6 +21,8 @@ import TelltaleRecorder
     let preview = LevelPreview()
     var meterTimer: Timer?
     var menuOpen = false
+    var shownInputs: [AudioInputDevice] = []
+    var watcher: InputListWatcher?
     let micItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
     let micMenu = NSMenu()
     let meter = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -129,7 +131,7 @@ import TelltaleRecorder
         return menuOpen ? meterText(preview.level.state) : "Level: shown while this menu is open"
     }
     func refreshInputs() {
-        let devices = audioInputs()
+        let devices = audioInputs(); shownInputs = devices
         resolution = resolveInput(choice, connected: devices)
         micMenu.removeAllItems()
         for d in devices {
@@ -163,13 +165,19 @@ import TelltaleRecorder
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === item.menu else { return }
         menuOpen = true; refreshInputs(); restartPreview(); render()
+        watcher = InputListWatcher { [weak self] in MainActor.assumeIsolated { self?.inputsChanged() } }
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.meter.title = self?.meterLine() ?? "" } }
         RunLoop.main.add(t, forMode: .common)    // a menu tracks in its own run loop mode
         meterTimer = t
     }
+    /// A device came or went while the menu is open: rebuild the submenu and Start, and move the preview off a vanished device.
+    func inputsChanged() {
+        guard shouldRefreshInputs(menuOpen: menuOpen, shown: shownInputs, now: audioInputs()) else { return }
+        refreshInputs(); render(); restartPreview()
+    }
     func menuDidClose(_ menu: NSMenu) {
         guard menu === item.menu else { return }
-        menuOpen = false; meterTimer?.invalidate(); meterTimer = nil; preview.stop(); render()
+        menuOpen = false; watcher = nil; meterTimer?.invalidate(); meterTimer = nil; preview.stop(); render()
     }
 
     func alert(_ title: String, _ detail: String) {

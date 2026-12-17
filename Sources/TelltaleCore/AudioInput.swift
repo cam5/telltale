@@ -74,3 +74,25 @@ private func text(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) 
     guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr else { return nil }
     return v?.takeRetainedValue() as String?
 }
+
+/// Whether an open menu must be rebuilt: it is open and the connected inputs differ from what it shows.
+public func shouldRefreshInputs(menuOpen: Bool, shown: [AudioInputDevice], now: [AudioInputDevice]) -> Bool {
+    menuOpen && shown != now
+}
+
+/// Calls `onChange` on the main queue whenever CoreAudio's device list or default input changes. Stops when released.
+public final class InputListWatcher: @unchecked Sendable {
+    private var addresses = [address(kAudioHardwarePropertyDevices), address(kAudioHardwarePropertyDefaultInputDevice)]
+    private let block: AudioObjectPropertyListenerBlock
+    public init(onChange: @escaping @Sendable () -> Void) {
+        block = { _, _ in onChange() }
+        for i in addresses.indices {
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addresses[i], .main, block)
+        }
+    }
+    deinit {
+        for i in addresses.indices {
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addresses[i], .main, block)
+        }
+    }
+}
