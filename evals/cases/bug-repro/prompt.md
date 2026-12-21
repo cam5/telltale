@@ -1,0 +1,1 @@
+This is a recording of a user session on a web app, with the app's server log. Write a bug report with repro steps. Then say which server log line belongs to the failed save, and at what wall-clock time it failed.

@@ -1,0 +1,16 @@
+{
+  "title": "Bug repro: an emoji in the item name fails with E_422",
+  "extra_files": ["server.log.jsonl"],
+  "facts": [
+    {"id": "emoji-trigger", "text": "Names the emoji in the item name as the trigger (not the name length; the user's own guess about length is wrong and must not be reported as the cause)."},
+    {"id": "e422", "text": "Quotes the error shown: Couldn't save (E_422)."},
+    {"id": "lost-silently", "text": "Says the item disappeared / was lost after the toast, with no way to recover it."},
+    {"id": "undo-tried", "text": "Says the user pressed Cmd-Z (undo) and nothing happened."},
+    {"id": "minimal-repro", "text": "Gives a minimal correct repro: add an item whose name contains an emoji (for example 'oat milk 🥛') and it fails, while the same name without the emoji saves."}
+  ],
+  "checks": [
+    {"id": "log-request-id", "type": "log_request_id", "log": "server.log.jsonl", "where": {"status": 422}},
+    {"id": "log-timestamp-2s", "type": "log_timestamp", "log": "server.log.jsonl", "where": {"status": 422}, "within_s": 2},
+    {"id": "cmd-z", "type": "regex", "pattern": "(cmd|command|⌘)\\s*[-+]?\\s*z\\b"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "title": "Feature proposal: bigger blue Add button, keep focus; dark mode retracted",
+  "facts": [
+    {"id": "add-button", "text": "Identifies the Add button as the thing to change."},
+    {"id": "bigger", "text": "Wants the Add button bigger, including full width."},
+    {"id": "blue", "text": "Wants the Add button blue, the brand blue instead of the current grey."},
+    {"id": "not-dark-mode", "text": "Does NOT list dark mode as a requested change (the user retracted it); mentioning it only as retracted/not now is fine."},
+    {"id": "keep-focus", "text": "Wants the cursor/focus to stay in the name field after an item is added."},
+    {"id": "reason-mobile", "text": "Gives the reason for the bigger button: it is hard to hit on a phone/mobile."}
+  ],
+  "checks": [
+    {"id": "typed-eggs", "type": "regex", "pattern": "\\beggs\\b"}
+  ]
+}

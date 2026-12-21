@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantry</title>
+<style>
+  :root { font-family: -apple-system, system-ui, sans-serif; color: #222; }
+  body { max-width: 560px; margin: 24px auto; padding: 0 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 22px; margin: 0; }
+  .bar { display: flex; gap: 8px; align-items: center; margin: 14px 0; flex-wrap: wrap; }
+  select, input { font-size: 15px; padding: 6px 8px; }
+  #name { flex: 1; min-width: 160px; }
+  /* Deliberately small and grey: the Add button is the subject of the feature-proposal script. */
+  #add { font-size: 11px; padding: 2px 6px; background: #ddd; color: #666; border: 1px solid #ccc; border-radius: 3px; }
+  #share { font-size: 13px; padding: 4px 10px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; gap: 10px; align-items: center; padding: 10px 8px; border-bottom: 1px solid #eee; background: #fff; cursor: grab; }
+  li.dragging { opacity: .4; }
+  li .aisle { margin-left: auto; font-size: 12px; color: #888; }
+  .handle { color: #bbb; }
+  #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #b3261e; color: #fff; padding: 10px 16px; border-radius: 6px; display: none; }
+  #toast.info { background: #333; }
+  #qa { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: flex-start; justify-content: center; padding-top: 18vh; }
+  #qa input { width: 360px; font-size: 18px; padding: 10px; }
+  #empty { color: #999; padding: 16px 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pantry</h1>
+  <div>
+    <select id="lists" aria-label="List"></select>
+    <select id="template" aria-label="Template"><option value="">Blank</option></select>
+    <button id="newlist" aria-label="New list">New list</button>
+  </div>
+</header>
+<div class="bar">
+  <input id="name" placeholder="Item name" aria-label="Item name" autocomplete="off">
+  <button id="add" aria-label="Add">Add</button>
+</div>
+<div class="bar">
+  <label for="aisle">Aisle</label>
+  <select id="aisle" aria-label="Filter by aisle"><option value="">All aisles</option></select>
+  <button id="share" aria-label="Share">Share</button>
+</div>
+<ul id="items" aria-label="Items"></ul>
+<div id="empty">Nothing here yet.</div>
+<div id="toast" role="status"></div>
+<div id="qa"><input id="qainput" placeholder="Quick add" aria-label="Quick add" autocomplete="off"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+let state = { lists: [], templates: [], aisles: [] };
+let current = 'l1';
+let filter = '';
+let toastTimer;
+
+function toast(msg, ms, info) {
+  const t = $('toast');
+  t.textContent = msg; t.className = info ? 'info' : ''; t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, ms);
+}
+const list = () => state.lists.find((l) => l.id === current);
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+
+async function load() {
+  const { data } = await api('GET', '/api/lists');
+  state = data;
+  if (!list()) current = state.lists[0].id;
+  render();
+}
+
+function render() {
+  const sel = $('lists');
+  sel.innerHTML = '';
+  for (const l of state.lists) sel.add(new Option(l.name, l.id, false, l.id === current));
+  const ts = $('template'), tv = ts.value;
+  ts.innerHTML = '<option value="">Blank</option>';
+  for (const t of state.templates) ts.add(new Option(t, t));
+  ts.value = tv;
+  const as = $('aisle');
+  as.innerHTML = '<option value="">All aisles</option>';
+  for (const a of state.aisles) as.add(new Option(a, a, false, a === filter));
+  const ul = $('items');
+  ul.innerHTML = '';
+  const items = list().items.filter((i) => !filter || i.aisle === filter);
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.draggable = true; li.dataset.id = it.id;
+    li.innerHTML = '<span class="handle">⋮⋮</span><span class="n"></span><span class="aisle"></span>';
+    li.querySelector('.n').textContent = it.name;
+    li.querySelector('.aisle').textContent = it.aisle;
+    ul.appendChild(li);
+  }
+  $('empty').style.display = items.length ? 'none' : 'block';
+}
+
+async function addItem(name) {
+  name = name.trim();
+  if (!name) return;
+  const l = list();
+  const tmp = { id: 'tmp' + Date.now(), name, aisle: '…' };
+  l.items.push(tmp); render();                       // optimistic
+  const r = await api('POST', `/api/lists/${l.id}/items`, { name });
+  l.items = l.items.filter((i) => i.id !== tmp.id);
+  if (r.ok) l.items.push(r.data);
+  else toast("Couldn't save (E_422)", 1000);         // the item silently disappears
+  render();
+}
+
+function submit() {
+  const el = $('name');
+  const v = el.value;
+  el.value = '';
+  el.blur();                                          // deliberate annoyance: focus is lost after adding
+  addItem(v);
+}
+$('add').addEventListener('click', submit);
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+$('lists').addEventListener('change', (e) => { current = e.target.value; render(); });
+$('aisle').addEventListener('change', (e) => { filter = e.target.value; render(); });
+
+$('newlist').addEventListener('click', async () => {
+  const tpl = $('template').value;
+  const r = await api('POST', '/api/lists', { name: tpl ? `${tpl} list` : 'New list', template: tpl });
+  await load(); current = r.data.id; render();
+});
+
+async function share() {
+  const r = await api('POST', `/api/lists/${current}/share`);
+  toast(r.ok ? `Link copied: ${r.data.url}` : 'Share failed', 2500, true);
+}
+$('share').addEventListener('click', share);
+
+// Drag to reorder (HTML5 drag and drop).
+let dragId = null;
+$('items').addEventListener('dragstart', (e) => { const li = e.target.closest('li'); if (!li) return; dragId = li.dataset.id; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+$('items').addEventListener('dragend', () => { dragId = null; render(); });
+$('items').addEventListener('dragover', (e) => e.preventDefault());
+$('items').addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const target = e.target.closest('li');
+  if (!dragId || !target || target.dataset.id === dragId) return;
+  const l = list();
+  const moved = l.items.find((i) => i.id === dragId);
+  l.items = l.items.filter((i) => i.id !== dragId);
+  const at = l.items.findIndex((i) => i.id === target.dataset.id);
+  const rect = target.getBoundingClientRect();
+  l.items.splice(e.clientY < rect.top + rect.height / 2 ? at : at + 1, 0, moved);
+  render();
+  await api('PUT', `/api/lists/${l.id}/order`, { ids: l.items.map((i) => i.id) });
+});
+
+// Quick add: Cmd-K. Cmd-Shift-S shares. Cmd-Z is deliberately NOT implemented (it does nothing).
+function openQuick() { $('qa').style.display = 'flex'; $('qainput').value = ''; $('qainput').focus(); }
+function closeQuick() { $('qa').style.display = 'none'; }
+$('qainput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const v = $('qainput').value; closeQuick(); addItem(v); }
+  if (e.key === 'Escape') closeQuick();
+});
+$('qa').addEventListener('mousedown', (e) => { if (e.target === $('qa')) closeQuick(); });
+document.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (e.metaKey && !e.shiftKey && k === 'k') { e.preventDefault(); openQuick(); }
+  else if (e.metaKey && e.shiftKey && k === 's') { e.preventDefault(); share(); }
+  else if (e.metaKey && k === 'z') { e.preventDefault(); /* undo is not implemented */ }
+});
+load();
+</script>
+</body>
+</html>
