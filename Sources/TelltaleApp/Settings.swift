@@ -36,6 +36,9 @@ extension Permission {
     let found = NSTextField(wrappingLabelWithString: "")
     let use = NSButton(title: "Use this model", target: nil, action: nil)
     var candidate: URL?
+    // Zip
+    let zipBox = NSButton(checkboxWithTitle: "Zip each recording when it's finished", target: nil, action: nil)
+    let zipStatus = NSTextField(labelWithString: "")
     // Permissions
     var labels: [Permission: NSTextField] = [:]
     var requests: [Permission: NSButton] = [:]
@@ -76,6 +79,12 @@ extension Permission {
         advanced.isHidden = true
         stack.addArrangedSubview(advanced)
         stack.addArrangedSubview(NSButton(title: "Privacy and Licences…", target: controls, action: #selector(Controls.aboutTranscription)))
+
+        stack.addArrangedSubview(head("Zip"))
+        zipBox.target = self; zipBox.action = #selector(toggleZip)
+        zipStatus.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(zipBox)
+        stack.addArrangedSubview(zipStatus)
 
         stack.addArrangedSubview(head("Permissions"))
         for p in Permission.allCases {
@@ -137,6 +146,9 @@ extension Permission {
                 : "model folder is gone (\(tilde(folder))); using Whisper" + (have == nil ? " once installed" : "")
         }
         use.isHidden = candidate == nil
+        zipBox.state = c.zipEnabled ? .on : .off
+        zipStatus.stringValue = c.zipping ? "Zipping the last recording…" : c.zipNote ?? "Off: the folder in ~/Movies/Telltale is all there is"
+        if !c.zipping && c.zipNote == nil && c.zipEnabled { zipStatus.stringValue = "On: a session-….zip is written beside each folder" }
         resize()
     }
 
@@ -165,6 +177,7 @@ extension Permission {
         controls.render()
     }
 
+    @objc func toggleZip() { controls.zipEnabled = zipBox.state == .on; refresh() }
     @objc func pickWhisper() { controls.stored = .whisper; controls.render() }
     @objc func pickParakeet() { controls.stored = .parakeet; controls.render() }
     @objc func installDefault() { controls.startInstall(.small) }
