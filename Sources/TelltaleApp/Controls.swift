@@ -130,12 +130,16 @@ import TelltaleRecorder
     /// Shows the outcome, holds it, fades it over 1 s, then restores the normal icon.
     func showOutcome(_ o: ZipOutcome) {
         outcomeTask?.cancel()
+        // Arriving during a recording it would show at the next Stop; the Settings note already says it.
+        if isRecording { zipOutcome = nil; return }
         zipOutcome = o
         let hold: Double = o == .success ? 1 : 3
         outcomeTask = Task {
             try? await Task.sleep(for: .seconds(hold))
             // Fade only while the mark shown is still this outcome; a recording or another job has replaced it otherwise.
-            guard !Task.isCancelled, let b = item.button, fadesMark(currentMark()) else { return }
+            guard !Task.isCancelled else { return }
+            // Not shown now (another job or a recording took the icon): drop it, so it never comes back later.
+            guard let b = item.button, fadesMark(currentMark()) else { zipOutcome = nil; return }
             NSAnimationContext.beginGrouping(); NSAnimationContext.current.duration = 1; b.animator().alphaValue = 0; NSAnimationContext.endGrouping()
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
