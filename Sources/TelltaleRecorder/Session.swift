@@ -12,10 +12,13 @@ public func sessionFolderName(_ date: Date, timeZone: TimeZone = .current) -> St
     return "session-" + f.string(from: date)
 }
 
-/// The newest `session-*` folder under `root`, or nil.
+/// The newest `session-*` folder under `root`, or nil. A `session-*.zip` beside it is not a bundle.
 public func latestBundle(in root: URL) -> URL? {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-    return names.filter { $0.hasPrefix("session-") }.sorted().last.map { root.appendingPathComponent($0, isDirectory: true) }
+    return names.filter { n in
+        var isDir: ObjCBool = false
+        return n.hasPrefix("session-") && FileManager.default.fileExists(atPath: root.appendingPathComponent(n).path, isDirectory: &isDir) && isDir.boolValue
+    }.sorted().last.map { root.appendingPathComponent($0, isDirectory: true) }
 }
 
 /// What the menu bar shows and allows, from where a recording stands.

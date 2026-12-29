@@ -49,3 +49,12 @@ import Foundation
     let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("manifest.json"))) as? [String: Any]
     #expect((manifest?["files"] as? [String])?.contains("README.md") == true)
 }
+
+// TEL-29: a zip beside its folder sorts after it, and is not a bundle.
+@Test func latestBundleIgnoresZips() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("tt-latestzip-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("session-2026-12-17-091500"), withIntermediateDirectories: true)
+    try Data("zip".utf8).write(to: root.appendingPathComponent("session-2026-12-17-091500.zip"))
+    #expect(latestBundle(in: root)?.lastPathComponent == "session-2026-12-17-091500")
+}
