@@ -39,11 +39,16 @@ import TelltaleRecorder
     // Transcription: the Install button, its progress and the last transcript's outcome.
     enum Install: Equatable { case idle, downloading(WhisperModel, Int), failed(WhisperModel, String) }
     var install = Install.idle { didSet { render() } }
-    var transcribing = false { didSet { render() } }
+    var transcribingJobs = 0 { didSet { render() } }    // counts: recordings can overlap their predecessors' jobs
+    var transcribing: Bool { transcribingJobs > 0 }
     var transcriptNote: String?
     // Zipping: off by default; the Settings checkbox writes it.
     var zipEnabled: Bool { get { defaults.bool(forKey: "zipSessions") } set { defaults.set(newValue, forKey: "zipSessions") } }
-    var zipping = false { didSet { render() } }
+    var zippingJobs = 0 { didSet { render() } }
+    var zipping: Bool { zippingJobs > 0 }
+    var zipWaiting = 0 { didSet { render() } }         // zip on, stopped, not zipping yet (transcript first)
+    var zipOutcome: ZipOutcome? { didSet { render() } }
+    var outcomeTask: Task<Void, Never>?
     var zipNote: String?
     let models = modelsFolder()
     var stored: TranscriberChoice? { get { defaults.string(forKey: "transcriber").flatMap(TranscriberChoice.init(rawValue:)) } set { defaults.set(newValue?.rawValue, forKey: "transcriber") } }
@@ -80,6 +85,7 @@ import TelltaleRecorder
             item.button?.image = img?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.systemRed]))
         }
         item.button?.toolTip = state.label
+        showZipMark()
         start.isEnabled = state.canStart && resolution.canStart; pause.isEnabled = state.canPause
         resume.isEnabled = state.canResume; stop.isEnabled = state.canStop
         // Pause and Resume share a slot: show the one that applies.
@@ -90,6 +96,45 @@ import TelltaleRecorder
         meter.isHidden = !resolution.mic
         meter.title = meterLine()
         onRender()
+    }
+    /// The zip status at the icon. The recording icon is never covered; the item is wide only while text shows.
+    func showZipMark() {
+        let recording = state == .starting || state == .recording || state == .paused
+        let mark = zipMark(recording: recording, waiting: zipWaiting, zipping: zippingJobs, outcome: zipOutcome)
+        guard let b = item.button else { return }
+        var text = "", symbol: String?, tip: String?
+        switch mark {
+        case .none: break
+        case .pending: text = "Pending…"; tip = "Telltale: waiting to zip the last recording"
+        case .zipping: text = "Zipping…"; tip = "Telltale: zipping the last recording"
+        case .success: symbol = "checkmark.circle"; tip = "Telltale: zip done"
+        case .failure: symbol = "exclamationmark.triangle"; tip = "Telltale: zip failed, the folder is kept"
+        }
+        if let symbol {
+            let img = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+            img?.isTemplate = true
+            b.image = img
+        }
+        if let tip { b.toolTip = tip }
+        b.title = text
+        b.imagePosition = text.isEmpty ? .imageOnly : .imageLeft
+        item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        if mark != .success && mark != .failure { b.alphaValue = 1 }   // a fade in progress must not be undone while it shows
+    }
+    /// Shows the outcome, holds it, fades it over 1 s, then restores the normal icon.
+    func showOutcome(_ o: ZipOutcome) {
+        outcomeTask?.cancel()
+        zipOutcome = o
+        let hold: Double = o == .success ? 1 : 3
+        outcomeTask = Task {
+            try? await Task.sleep(for: .seconds(hold))
+            guard !Task.isCancelled, let b = item.button else { return }
+            NSAnimationContext.beginGrouping(); NSAnimationContext.current.duration = 1; b.animator().alphaValue = 0; NSAnimationContext.endGrouping()
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            zipOutcome = nil
+            item.button?.alphaValue = 1
+        }
     }
     func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
 
@@ -200,11 +245,13 @@ import TelltaleRecorder
         } catch {
             alert("Telltale could not finish the bundle", "\(error)\n\nWhat was written is in \(current?.path ?? "?").")
         }
+        let wantZip = done != nil && zipEnabled
         if done != nil { gate.begin() }    // before idle, so a quit in between sees the job
+        if wantZip { outcomeTask?.cancel(); zipOutcome = nil; zipWaiting += 1 }
         recorder = nil; current = nil; state = .idle
         if let done {
             await transcribeLast(done)     // the menu is free meanwhile; quitting waits for it
-            if zipEnabled { await zipLast(done) }
+            if wantZip { await zipLast(done) }
             gate.end()
         }
         settleQuit()
@@ -239,21 +286,25 @@ import TelltaleRecorder
         case .parakeet?: driver = ParakeetTranscriber(folder: folder!)
         case nil: return
         }
-        transcribing = true; transcriptNote = nil
+        transcribingJobs += 1; transcriptNote = nil
         do {
             let n = try await Task.detached { try await transcribeBundle(dir, driver: driver) }.value
             transcriptNote = "Last recording: \(n) sentences in transcript.json"
         } catch { transcriptNote = "Transcription failed: \(error)"; warn("transcribe: \(error)") }
-        transcribing = false
+        transcribingJobs -= 1
     }
     /// Off the main actor. The folder stays; a failure leaves no partial zip and a note in Settings.
     func zipLast(_ dir: URL) async {
-        zipping = true; zipNote = nil
+        zipWaiting -= 1; zippingJobs += 1; zipNote = nil
+        var made: URL?
         do {
             let z = try await Task.detached { try zipBundle(dir) }.value
-            zipNote = "Last recording zipped: \(z.lastPathComponent)"
+            zipNote = "Last recording zipped: \(z.lastPathComponent)"; made = z
         } catch { zipNote = "Zip failed, the folder is kept: \(error)"; warn("zip: \(error)") }
-        zipping = false
+        zippingJobs -= 1
+        showOutcome(made == nil ? .failure : .success)
+        // Finder only when the app is not on its way out; the quit is answered by `finish()` right after.
+        if let made, !gate.quitPending { NSWorkspace.shared.activateFileViewerSelecting([made]) }
     }
     @objc func aboutTranscription() {
         let a = NSAlert(); a.messageText = "Transcription: privacy and licences"
