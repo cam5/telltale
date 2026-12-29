@@ -13,6 +13,7 @@ import TelltaleRecorder
     var current: URL?
     var last: URL?
     var quitWhenDone = false
+    var gate = QuitGate()      // jobs still running after Stop, and the one reply to a quit
     var showSettings: () -> Void = {}
 
     // Audio input: the choice is stored by UID; the meter reads the preview before a recording and the recorder during one.
@@ -180,7 +181,7 @@ import TelltaleRecorder
                 await r.abort()
                 recorder = nil; current = nil; state = .idle
                 alert("Telltale could not start recording", "\(error)")
-                if quitWhenDone { NSApp.reply(toApplicationShouldTerminate: true) }
+                settleQuit()
             }
         }
     }
@@ -199,12 +200,18 @@ import TelltaleRecorder
         } catch {
             alert("Telltale could not finish the bundle", "\(error)\n\nWhat was written is in \(current?.path ?? "?").")
         }
+        if done != nil { gate.begin() }    // before idle, so a quit in between sees the job
         recorder = nil; current = nil; state = .idle
         if let done {
             await transcribeLast(done)     // the menu is free meanwhile; quitting waits for it
             if zipEnabled { await zipLast(done) }
+            gate.end()
         }
-        if quitWhenDone { NSApp.reply(toApplicationShouldTerminate: true) }
+        settleQuit()
+    }
+    /// Replies to a pending quit once no recording and no transcription or zip is left. Only once.
+    func settleQuit() {
+        if gate.settle(recording: state != .idle) { NSApp.reply(toApplicationShouldTerminate: true) }
     }
 
     // MARK: transcription
@@ -270,12 +277,11 @@ import TelltaleRecorder
     @objc func settingsItem() { showSettings() }
     @objc func quit() { NSApp.terminate(nil) }
 
-    /// Quit while recording: stop first, then let the app go. Returns whether to terminate now.
+    /// Quit: ends at once only with nothing open. A recording is stopped first; its transcript and zip are waited for too.
     func shouldTerminateNow() -> Bool {
-        switch state {
-        case .idle: return true
-        case .recording, .paused: quitWhenDone = true; Task { await finish() }; return false
-        case .starting, .stopping: quitWhenDone = true; return false   // the task in flight replies when it ends
-        }
+        quitWhenDone = true
+        if gate.request(recording: state != .idle) { return true }
+        if state.canStop { Task { await finish() } }   // starting/stopping: the task in flight carries on
+        return false
     }
 }
