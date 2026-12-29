@@ -31,3 +31,15 @@ import Testing
         #expect(zipMark(recording: false, waiting: 0, zipping: 0, outcome: .success) == .success)
     }
 }
+
+@Suite struct ZipFadeTests {
+    @Test func onlyOutcomesFade() {
+        #expect(fadesMark(.success) && fadesMark(.failure))
+        #expect(![ZipMark.none, .pending, .zipping].contains(where: fadesMark))
+    }
+    @Test func finderSkippedWhileRecordingOrQuitting() {
+        #expect(opensFinder(recording: false, quitPending: false))
+        #expect(!opensFinder(recording: true, quitPending: false))
+        #expect(!opensFinder(recording: false, quitPending: true))
+    }
+}

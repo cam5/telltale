@@ -17,3 +17,10 @@ public func zipMark(recording: Bool, waiting: Int, zipping: Int, outcome: ZipOut
     case nil: return .none
     }
 }
+
+/// Only the success and failure marks fade; any other mark (a job's status, the normal icon) stays fully opaque.
+public func fadesMark(_ mark: ZipMark) -> Bool { mark == .success || mark == .failure }
+
+/// Finder opens after a successful zip only when no recording is starting, running or paused (it would take focus mid-session)
+/// and the app is not quitting. Skipped is skipped: it is not opened later.
+public func opensFinder(recording: Bool, quitPending: Bool) -> Bool { !recording && !quitPending }

@@ -99,8 +99,7 @@ import TelltaleRecorder
     }
     /// The zip status at the icon. The recording icon is never covered; the item is wide only while text shows.
     func showZipMark() {
-        let recording = state == .starting || state == .recording || state == .paused
-        let mark = zipMark(recording: recording, waiting: zipWaiting, zipping: zippingJobs, outcome: zipOutcome)
+        let mark = zipMark(recording: isRecording, waiting: zipWaiting, zipping: zippingJobs, outcome: zipOutcome)
         guard let b = item.button else { return }
         var text = "", symbol: String?, tip: String?
         switch mark {
@@ -119,7 +118,14 @@ import TelltaleRecorder
         b.title = text
         b.imagePosition = text.isEmpty ? .imageOnly : .imageLeft
         item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        if mark != .success && mark != .failure { b.alphaValue = 1 }   // a fade in progress must not be undone while it shows
+        if !fadesMark(mark) { restoreOpacity(b) }
+    }
+    var isRecording: Bool { state == .starting || state == .recording || state == .paused }
+    /// Fully opaque at once, also mid-fade: a running animation is removed, not just overwritten.
+    func restoreOpacity(_ b: NSStatusBarButton) {
+        b.layer?.removeAllAnimations()
+        NSAnimationContext.beginGrouping(); NSAnimationContext.current.duration = 0; b.animator().alphaValue = 1; NSAnimationContext.endGrouping()
+        b.alphaValue = 1
     }
     /// Shows the outcome, holds it, fades it over 1 s, then restores the normal icon.
     func showOutcome(_ o: ZipOutcome) {
@@ -128,14 +134,15 @@ import TelltaleRecorder
         let hold: Double = o == .success ? 1 : 3
         outcomeTask = Task {
             try? await Task.sleep(for: .seconds(hold))
-            guard !Task.isCancelled, let b = item.button else { return }
+            // Fade only while the mark shown is still this outcome; a recording or another job has replaced it otherwise.
+            guard !Task.isCancelled, let b = item.button, fadesMark(currentMark()) else { return }
             NSAnimationContext.beginGrouping(); NSAnimationContext.current.duration = 1; b.animator().alphaValue = 0; NSAnimationContext.endGrouping()
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            zipOutcome = nil
-            item.button?.alphaValue = 1
+            zipOutcome = nil       // render() restores the opacity
         }
     }
+    func currentMark() -> ZipMark { zipMark(recording: isRecording, waiting: zipWaiting, zipping: zippingJobs, outcome: zipOutcome) }
     func menuNeedsUpdate(_ menu: NSMenu) { last = last ?? latestBundle(in: root); if menu === item.menu { refreshInputs() }; render() }
 
     // MARK: audio input
@@ -216,6 +223,7 @@ import TelltaleRecorder
         var o = Options(); o.out = dir.path; o.mic = resolution.mic; o.input = resolution.device
         let r = Recorder(o)
         r.onPauseChange = { [weak self] p in MainActor.assumeIsolated { if self?.state == .recording || self?.state == .paused { self?.state = p ? .paused : .recording } } }
+        outcomeTask?.cancel(); zipOutcome = nil      // a checkmark in its hold or fade must not touch the red icon
         recorder = r; current = dir; state = .starting
         Task {
             do {
@@ -303,8 +311,8 @@ import TelltaleRecorder
         } catch { zipNote = "Zip failed, the folder is kept: \(error)"; warn("zip: \(error)") }
         zippingJobs -= 1
         showOutcome(made == nil ? .failure : .success)
-        // Finder only when the app is not on its way out; the quit is answered by `finish()` right after.
-        if let made, !gate.quitPending { NSWorkspace.shared.activateFileViewerSelecting([made]) }
+        // Finder only when no recording is running and the app is not on its way out; skipped means skipped.
+        if let made, opensFinder(recording: isRecording, quitPending: gate.quitPending) { NSWorkspace.shared.activateFileViewerSelecting([made]) }
     }
     @objc func aboutTranscription() {
         let a = NSAlert(); a.messageText = "Transcription: privacy and licences"
