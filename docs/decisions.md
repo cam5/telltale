@@ -130,3 +130,10 @@ Why: an agent handed a bundle with no other context needs to know which file is 
 Rejected: a hand-kept copy in each place, which drifts.
 Settled: Cameron, root sidechat, TEL-27.
 Recorded: TEL-27.
+
+## 2026-12-29: Zipping each session is a setting; Finder reveals the zip and the menu bar shows progress
+Decision: zipping each session is an off-by-default setting. When on, Finder opens on the session's parent folder with the zip selected, and the menu bar icon shows "Pending…" then "Zipping…" beside it, then a checkmark that holds about 1 s and fades out over about 1 s. A failed zip shows a brief failure mark and opens no Finder window. The recording icon always wins over this status.
+Why: Cameron asked for it.
+Rejected: deleting the folder after zipping; zipping by default.
+Settled: Cameron, TEL-29 #47442.
+Recorded: TEL-29.
