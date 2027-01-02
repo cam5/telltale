@@ -42,6 +42,8 @@ with known timings; whisper.cpp needs `--vad -vm <silero model>` for usable timi
 `scripts/target-session.sh` checks targets on Calculator with synthetic input. `axprobe` (built with the package) times
 the reads against an unseen window of its own.
 
+- [docs/install.md](docs/install.md): install the downloaded app
+- [docs/release.md](docs/release.md): make that download
 - [docs/brief.md](docs/brief.md): goal, bundle format, architecture, milestones, constraints
 - [docs/decisions.md](docs/decisions.md): what was decided, why, and what was rejected
 

@@ -137,3 +137,10 @@ Why: Cameron asked for it.
 Rejected: deleting the folder after zipping; zipping by default.
 Settled: Cameron, TEL-29 #47442.
 Recorded: TEL-29.
+
+## 2027-01-02: Public builds are Developer ID signed and notarized
+Decision: the public download of Telltale.app is signed with a Developer ID Application certificate and notarized by Apple. Cameron pays 99 US dollars a year.
+Why: macOS blocks an un-notarized download until the user allows it in System Settings.
+Rejected: shipping un-notarized with Open Anyway steps.
+Settled: Cameron, TEL-32 #51293.
+Recorded: TEL-32.
