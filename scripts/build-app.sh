@@ -14,12 +14,8 @@ NAME="Telltale Local Signing"
 DEST="${TELLTALE_APP_DEST:-$HOME/Applications}/Telltale.app"
 [ -f "$KC" ] || { echo "no signing keychain: run scripts/make-signing-identity.sh first" >&2; exit 1; }
 
-swift build -c release --scratch-path "$BUILD" --product TelltaleApp
 STAGE="$BUILD/Telltale.app"
-rm -rf "$STAGE"; mkdir -p "$STAGE/Contents/MacOS"
-cp "$BUILD/release/TelltaleApp" "$STAGE/Contents/MacOS/Telltale"
-cp app/Info.plist "$STAGE/Contents/Info.plist"
-scripts/fetch-whisper-tools.sh "$STAGE/Contents/Resources" "$BUILD/whisper-tools"
+scripts/assemble-app.sh "$STAGE" "$BUILD"
 
 security unlock-keychain -p "$(cat "$KCPASS")" "$KC"
 codesign --force --sign "$NAME" --keychain "$KC" --identifier io.github.cam5.telltale.whisper-cli "$STAGE/Contents/Resources/whisper-cli"
