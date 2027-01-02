@@ -5,8 +5,8 @@ import shutil
 # (required, optional) per arm. The prompt is identical across arms and names no file.
 ARMS = {
     "A": (["video.mp4"], []),
-    "B": (["video.mp4", "ledger.jsonl", "transcript.json"], ["overlay.ass", "manifest.json", "AGENT.md"]),
-    "C": (["ledger.jsonl", "transcript.json"], ["overlay.ass", "manifest.json", "AGENT.md"]),
+    "B": (["video.mp4", "ledger.jsonl", "transcript.json"], ["overlay.ass", "manifest.json", "README.md"]),
+    "C": (["ledger.jsonl", "transcript.json"], ["overlay.ass", "manifest.json", "README.md"]),
 }
 ARM_NAMES = {"A": "video only", "B": "full bundle", "C": "bundle without video"}
 

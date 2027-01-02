@@ -137,3 +137,10 @@ Why: Cameron asked for it.
 Rejected: deleting the folder after zipping; zipping by default.
 Settled: Cameron, TEL-29 #47442.
 Recorded: TEL-29.
+
+## 2026-12-17: Bundle eval: three cases on a demo app, three arms
+Decision: three cases (feature proposal, bug repro, walkthrough), recorded against a throwaway demo app "Pantry" with server logs. Arms: A video only, B full bundle, C bundle without video. Results go to Langfuse, with a report in the repo.
+Why: measure what the bundle buys an agent over the recording alone; arm C also serves to improve the guide.
+Rejected: 5 to 8 fixtures, as in the opening entry (TEL-26 #30586).
+Settled: Cameron, TEL-26 #30588 and #30594.
+Recorded: TEL-26.

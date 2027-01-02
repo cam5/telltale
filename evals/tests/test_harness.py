@@ -36,6 +36,14 @@ class Harness(unittest.TestCase):
             self.assertEqual(m["staged"], want, arm)
             self.assertTrue(m["answer"].startswith("FILES: " + ",".join(want)), arm)
 
+    def test_guide_staged_in_b_and_c_only(self):
+        bundle = self.tmp / "bundles" / "walkthrough"
+        (bundle / "README.md").write_text("guide")
+        for arm, has in {"A": False, "B": True, "C": True}.items():
+            m = agent.run_agent(FAKE, bundle, arm, "q", [], "x")
+            self.assertEqual("README.md" in m["staged"], has, arm)
+            self.assertNotIn("AGENT.md", m["staged"], arm)
+
     def test_metrics_parsed(self):
         m = agent.run_agent(FAKE, self.tmp / "bundles" / "walkthrough", "B", "q", [], "x")
         self.assertEqual((m["input_tokens"], m["output_tokens"], m["cache_read_tokens"], m["cache_write_tokens"]), (100, 50, 7, 9))

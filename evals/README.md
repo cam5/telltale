@@ -13,13 +13,13 @@ Measures what the Telltale bundle buys an agent compared with a bare screen reco
 | arm | files the agent gets |
 | --- | --- |
 | A | `video.mp4` only (its audio track included) |
-| B | `video.mp4`, `ledger.jsonl`, `transcript.json`, plus `overlay.ass`, `manifest.json`, `AGENT.md` when present |
+| B | `video.mp4`, `ledger.jsonl`, `transcript.json`, plus `overlay.ass`, `manifest.json`, `README.md` (the bundle guide) when present |
 | C | B without `video.mp4` |
 
 Each run copies only those files into a fresh temp dir and starts `claude -p` there with a read-only
 tool list (Read, Glob, Grep, ffmpeg/ffprobe, a few shell reads; change with `--tools`), user settings
-and memory switched off, no MCP. `AGENT.md` is the agent prompt shipped in the bundle: edit it and
-re-run arm C to hill-climb it. Arm A has no speech-to-text, so it only hears the audio if it can
+and memory switched off, no MCP. `README.md` is the guide shipped in the bundle. To hill-climb it, edit the bundle's `README.md` and
+re-run arm C; the shipped source is `docs/bundle-readme.md`, so copy a version that works back there. Arm A has no speech-to-text, so it only hears the audio if it can
 transcribe it itself: that is part of what is measured.
 
 ## Recording the cases
